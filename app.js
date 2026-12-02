@@ -26,6 +26,7 @@ const TITLE_FONT = '"Instrument Serif", Georgia, "Times New Roman", serif';
 const TITLE_WEIGHT = "400";
 const SUB_FONT = '"DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
 const SUB_FONT_SPEC = '500 36px ' + SUB_FONT;
+const AUDIO_RATE = 48000; // Opus-native; 48000 / 30 fps = 1600 samples per frame (integer)
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 // Expo-out: fast start, long gentle settle — reads as intentional rather than snappy.
 const easeOutExpo = (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t));
@@ -228,6 +229,47 @@ function seekVideoTo(assetId, target) {
     video.currentTime = t;
   });
 }
+// Deterministically mix the whole timeline's audio ahead of export: decode each
+// clip once, place it (trimmed) at its scene's start on an offline timeline, and
+// render a single stereo buffer. Title scenes are simply silence. Returns the two
+// channel arrays (exactly frameCount * samplesPerFrame long) or null if nothing
+// decodable contributes audio. Never throws for a single bad clip — it skips it,
+// so a missing/absent audio track can't fail the whole export.
+async function buildTimelineAudio(frameCount, fps) {
+  if (typeof OfflineAudioContext !== "function") return null;
+  const samplesPerFrame = AUDIO_RATE / fps;
+  const length = frameCount * samplesPerFrame;
+  const offline = new OfflineAudioContext(2, length, AUDIO_RATE);
+  const cache = new Map(); // object URL -> decoded AudioBuffer (or null if undecodable)
+  let scheduled = 0, start = 0;
+  for (const scene of scenes) {
+    if (scene.type === "video" && assets.has(scene.assetId)) {
+      const asset = assets.get(scene.assetId);
+      if (!cache.has(asset.url)) {
+        try {
+          const bytes = await (await fetch(asset.url)).arrayBuffer();
+          cache.set(asset.url, await offline.decodeAudioData(bytes));
+        } catch { cache.set(asset.url, null); } // no audio track, or undecodable
+      }
+      const buf = cache.get(asset.url);
+      if (buf) {
+        const offset = Math.min(scene.trim, Math.max(0, buf.duration - 0.0001));
+        const playDur = Math.max(0, Math.min(scene.duration, buf.duration - offset));
+        if (playDur > 0) {
+          const src = offline.createBufferSource();
+          src.buffer = buf;
+          src.connect(offline.destination);
+          src.start(start, offset, playDur);
+          scheduled++;
+        }
+      }
+    }
+    start += scene.duration;
+  }
+  if (!scheduled) return null;
+  const rendered = await offline.startRendering();
+  return {ch0: rendered.getChannelData(0), ch1: rendered.getChannelData(1), samplesPerFrame};
+}
 function draw() {
   const {scene, local} = sceneAt(position);
   ctx.fillStyle = scene.background;
@@ -413,12 +455,35 @@ $("export-precise").onclick = async () => {
   const fps = 30;
   const total = totalDuration();
   const frameCount = Math.max(1, Math.round(total * fps));
-  let generator, writer, stream;
+  let generator, writer, stream, audioGen, audioWriter;
+  let hadAudio = false;
   try {
-    stop(); await document.fonts.ready;
+    stop();
+    cancelRequested = false;
+    exportErrorMsg = "";
+    deterministic = true;
+    lockUI("export-precise", "Preparing…");
+    await document.fonts.ready;
+
+    // Pre-render the timeline audio deterministically (best-effort: video-only
+    // if WebCodecs audio is unavailable or nothing decodable contributes sound).
+    let audio = null;
+    if (typeof window.AudioData === "function" && scenes.some(s => s.type === "video" && assets.has(s.assetId))) {
+      status("Preparing audio…");
+      try { audio = await buildTimelineAudio(frameCount, fps); } catch { audio = null; }
+    }
+    if (cancelRequested) { unlockUI(); return status("Export cancelled."); }
+    hadAudio = !!audio;
+
     generator = new MediaStreamTrackGenerator({kind: "video"});
     writer = generator.writable.getWriter();
-    stream = new MediaStream([generator]);
+    const tracks = [generator];
+    if (audio) {
+      audioGen = new MediaStreamTrackGenerator({kind: "audio"});
+      audioWriter = audioGen.writable.getWriter();
+      tracks.push(audioGen);
+    }
+    stream = new MediaStream(tracks);
     exportChunks = [];
     recorder = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 12000000});
     recorder.ondataavailable = e => { if (e.data.size) exportChunks.push(e.data); };
@@ -428,7 +493,7 @@ $("export-precise").onclick = async () => {
         status("Frame-accurate export failed: " + exportErrorMsg);
       } else if (!cancelRequested && exportChunks.length) {
         download(new Blob(exportChunks, {type: "video/webm"}), "chalkwave-export.webm");
-        status("Frame-accurate render finished. Decode or play the file to confirm timing and resolution before publishing.");
+        status("Frame-accurate render finished (" + (hadAudio ? "with audio" : "video only") + "). Decode or play the file to confirm timing, audio sync, and resolution before publishing.");
       } else {
         status(cancelRequested ? "Export cancelled." : "Nothing was recorded. Try the real-time export.");
       }
@@ -437,13 +502,12 @@ $("export-precise").onclick = async () => {
     };
     recorder.onerror = () => { status("Export failed while encoding."); if (recorder.state !== "inactive") recorder.stop(); };
 
-    cancelRequested = false;
-    exportErrorMsg = "";
-    deterministic = true;
     lockUI("export-precise", "Rendering 0%");
     loadedAsset = null;
     recorder.start();
     const frameDur = Math.round(1e6 / fps);
+    const spf = audio ? audio.samplesPerFrame : 0;
+    const scratch = audio ? new Float32Array(spf * 2) : null;
     for (let f = 0; f < frameCount; f++) {
       if (cancelRequested) break;
       position = Math.min(total, f / fps);
@@ -453,16 +517,29 @@ $("export-precise").onclick = async () => {
       }
       await writer.ready;
       draw();
-      const vf = new VideoFrame(canvas, {timestamp: f * frameDur, duration: frameDur});
+      // Round each timestamp from the exact time so rounding error never
+      // accumulates across a long render.
+      const vf = new VideoFrame(canvas, {timestamp: Math.round(f * 1e6 / fps), duration: frameDur});
       await writer.write(vf);
       vf.close();
+      if (audio) {
+        const s = f * spf;
+        scratch.set(audio.ch0.subarray(s, s + spf), 0);
+        scratch.set(audio.ch1.subarray(s, s + spf), spf);
+        await audioWriter.ready;
+        const ad = new AudioData({format: "f32-planar", sampleRate: AUDIO_RATE, numberOfChannels: 2, numberOfFrames: spf, timestamp: Math.round(s * 1e6 / AUDIO_RATE), data: scratch});
+        await audioWriter.write(ad);
+        ad.close();
+      }
       $("export-precise").textContent = "Rendering " + Math.round((f + 1) / frameCount * 100) + "% (cancel)";
     }
     await writer.close();
+    if (audioWriter) await audioWriter.close();
     if (recorder.state !== "inactive") recorder.stop();
   } catch (error) {
     exportErrorMsg = error.message || String(error);
     try { await writer?.abort(); } catch {}
+    try { await audioWriter?.abort(); } catch {}
     stream?.getTracks().forEach(t => t.stop());
     if (recorder && recorder.state !== "inactive") {
       recorder.stop(); // onstop reports exportErrorMsg and unlocks the UI

@@ -19,7 +19,7 @@ from this folder, then open http://localhost:8000.
 - Timeline seeking and sequential playback.
 - Two export paths to WebM:
   - **Real-time (with audio):** canvas capture + MediaRecorder, including source video audio through Web Audio. Records at playback speed.
-  - **Frame-accurate (beta, video only):** a deterministic renderer that steps through every frame, waits for each source-video frame to decode, and feeds the canvas through a WebCodecs `VideoFrame` → `MediaStreamTrackGenerator` track that MediaRecorder muxes. Timing never depends on wall-clock speed, so loading pauses and dropped frames cannot leak into the output. No source audio yet — use the real-time path when you need audio in the file.
+  - **Frame-accurate (beta):** a deterministic renderer that steps through every frame, waits for each source-video frame to decode, and feeds the canvas through a WebCodecs `VideoFrame` → `MediaStreamTrackGenerator` track that MediaRecorder muxes. Timing never depends on wall-clock speed, so loading pauses and dropped frames cannot leak into the output. Source audio is mixed deterministically too: each clip is decoded once and placed (trimmed) at its scene's start on an offline 48 kHz stereo timeline via `OfflineAudioContext`, then written frame-synced as WebCodecs `AudioData` on a second track. If WebCodecs audio is unavailable or no clip has decodable audio, it degrades cleanly to a video-only render.
 - Save/open JSON project settings. Reimport original video files with the same names to relink footage.
 
 Files stay local to your browser. Project JSON contains settings and original filenames, not video data.
@@ -30,9 +30,9 @@ This is an initial implementation, not a production editor. JavaScript syntax wa
 
 The **real-time** export records at playback speed: keep the tab visible, and expect that video loading and seek pauses can appear in the recording with timing that varies by device.
 
-The **frame-accurate** export (beta) removes that real-time dependency by rendering deterministically, but has **not yet been verified end to end against a decoded output file** — treat it as beta until you have confirmed a render's duration, frame count, and resolution. It requires a browser with WebCodecs and `MediaStreamTrackGenerator` (recent desktop Chrome or Edge), carries no source audio yet, and still produces WebM.
+The **frame-accurate** export (beta) removes that real-time dependency by rendering deterministically and mixes source audio through an offline pass, but has **not yet been verified end to end against a decoded output file** — treat it as beta until you have confirmed a render's duration, frame count, resolution, and audio sync. It requires a browser with WebCodecs (`VideoFrame`, `AudioData`, `MediaStreamTrackGenerator`) and `OfflineAudioContext`, recent desktop Chrome or Edge, and still produces WebM. Audio is decoded fully into memory, so very long or many clips raise memory use.
 
-WebM export is implemented on both paths. Deterministic **audio** (narration/music and source audio muxed in the frame-accurate render, likely via an `OfflineAudioContext` pass), MP4 export, multi-track editing, captions, background music, undo/redo, waveform views, and GPU effects remain future work. There is no speech generation or automatic video generation. Longer projects can consume substantial browser memory.
+WebM export is implemented on both paths. Added narration/music tracks with volume and fades, MP4 export, multi-track editing, captions, undo/redo, waveform views, and GPU effects remain future work. There is no speech generation or automatic video generation. Longer projects can consume substantial browser memory.
 
 The design starts with calm typography and simple motion. High-quality finished videos also depend on your source footage, sound, script, pacing, and editing choices.
 
@@ -42,7 +42,7 @@ The design starts with calm typography and simple motion. High-quality finished 
 2. Import a short MP4 with speech, trim it, and verify its sound and ending.
 3. Put two videos back-to-back and check the boundary.
 4. Export a title-video-title sequence and inspect sync, pauses, and resolution.
-5. Run the frame-accurate export on the same sequence, then decode the file (for example `ffprobe chalkwave-export.webm`) and confirm its duration matches the timeline, its frame count is `duration x 30`, and its resolution is 1920x1080. Compare the title-card motion to the preview.
+5. Run the frame-accurate export on the same sequence, then decode the file (for example `ffprobe chalkwave-export.webm`) and confirm its duration matches the timeline, its frame count is `duration x 30`, its resolution is 1920x1080, and that it carries an Opus audio track whose sound stays in sync with the footage (check a clip's start, a trim point, and a title-to-video boundary). Compare the title-card motion to the preview.
 6. Save a project, reload, reopen, and relink the original footage.
 7. Test invalid project JSON, unsupported video, and deleting the last scene. Cancel a frame-accurate render midway and confirm the UI recovers.
 
