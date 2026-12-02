@@ -1,0 +1,32 @@
+Help me develop the existing Paul Video Studio code in this folder into a dependable web video editor for my educational YouTube channel.
+
+Read index.html, style.css, app.js, and README.md before changing anything. I teach calculus and probability. I want calm typography, intentional motion, clear diagrams, strong pacing, readable formulas, and clean audio. My inspiration is the visual clarity of polished AI product launch videos. Build an original identity for my channel.
+
+I want a working tool I can explain in interviews. Keep functions readable, explain important technical decisions, and help me understand the implementation. Preserve working behavior while improving it.
+
+FIRST MILESTONE: verify and repair the starter
+- Run it in a real desktop browser.
+- Test imports, seek, trim boundaries, scene transitions, audio, export, save/open, and media relinking.
+- Fix export timing: the current MediaRecorder approach can record loading gaps and lose timing accuracy. Preload assets, wait for stable frames, and investigate an offline deterministic renderer. Explain codec/browser tradeoffs before selecting WebCodecs or an FFmpeg-based pipeline.
+- Ensure exported files match preview duration, have synchronized audio, and preserve correct dimensions.
+- Add meaningful regression tests for discovered failures.
+- Do not report an export as successful until you have decoded or played the output.
+
+SECOND MILESTONE: editing essentials
+- Undo/redo with reliable scene IDs.
+- Drag-to-reorder and keyboard-accessible timeline editing.
+- Multiple text overlays with timing and positioning.
+- Captions with manual SRT/VTT import and editing.
+- Music and narration tracks with volume and fades.
+- Title, chapter, formula explanation, and end-card templates.
+- 16:9 and 9:16 projects.
+- IndexedDB persistence for project assets, with quota errors and recovery.
+
+THIRD MILESTONE: polish
+- MP4 export if licensing, encoder support, and architecture permit.
+- Accurate export progress, cancellation, cleanup, and errors.
+- Formula rendering and simple plotted animations useful for mathematics lessons.
+- Responsive, accessible interface with a large preview and readable controls.
+- Clear README, architecture notes, a sample project, and a short demonstration.
+
+Prioritize the first milestone. Use local processing where practical. Do not add paid services, login, AI APIs, or external media uploads without discussing the specific need and cost with me. Never invent benchmarks or claim production readiness based on a screenshot. For each milestone, show what works, what was tested, and the remaining limits.

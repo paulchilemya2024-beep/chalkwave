@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chalkwave</title><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="brand">Chalk<span>wave</span></div><div class="actions"><button id="save">Save project</button><button id="open">Open project</button><button class="primary" id="export">Export video</button></div></header>
+<main>
+<aside>
+<h2>Scenes</h2>
+<div class="actions"><button id="add-title">Add title</button><label class="button" for="media">Import video</label></div>
+<input id="media" type="file" accept="video/*" multiple hidden><input id="project-file" type="file" accept=".json" hidden>
+<div id="scenes"></div>
+<p class="hint">Select a scene to edit it. Imported footage stays in this browser session.</p>
+</aside>
+<section class="workspace">
+<div class="preview"><canvas id="canvas" width="1920" height="1080" aria-label="Video preview"></canvas></div>
+<div class="transport"><button id="play">Play</button><input id="scrub" type="range" min="0" max="10" step="0.01" value="0" aria-label="Timeline position"><output id="time">0:00 / 0:10</output></div>
+<div class="timeline-heading"><h2>Timeline</h2><span>1920 × 1080 · 30 fps</span></div>
+<div id="timeline"></div>
+<p id="status" role="status">Start with a title card, or import your own footage.</p>
+</section>
+<aside class="inspector">
+<h2>Scene settings</h2>
+<label>Title<textarea id="title" rows="3"></textarea></label>
+<label>Supporting text<textarea id="subtitle" rows="3"></textarea></label>
+<label>Duration in seconds<input id="duration" type="number" min="0.5" max="3600" step="0.5"></label>
+<div id="video-controls" hidden>
+<label>Trim start in seconds<input id="trim" type="number" min="0" step="0.1"></label>
+<label>Video framing<select id="fit"><option value="contain">Fit entire video</option><option value="cover">Fill frame</option></select></label>
+<p id="media-info" class="hint"></p>
+</div>
+<label>Text size<input id="font-size" type="range" min="36" max="128" step="2"></label>
+<label>Background<input id="background" type="color"></label>
+<label>Text color<input id="foreground" type="color"></label>
+<label>Accent color<input id="accent" type="color"></label>
+<div class="actions"><button id="earlier">Move earlier</button><button id="later">Move later</button></div>
+<div class="actions"><button id="duplicate">Duplicate</button><button class="danger" id="delete">Delete</button></div>
+</aside>
+</main>
+<video id="source-video" playsinline preload="auto" hidden></video>
+<script defer src="app.js"></script>
+</body></html>

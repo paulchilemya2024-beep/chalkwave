@@ -1,0 +1,351 @@
+const $ = (id) => document.getElementById(id);
+const canvas = $("canvas");
+const ctx = canvas.getContext("2d");
+const video = $("source-video");
+const controls = ["title", "subtitle", "duration", "trim", "fit", "font-size", "background", "foreground", "accent"];
+const assets = new Map();
+let scenes = [
+  makeScene({title: "An idea worth\nunderstanding.", subtitle: "Mathematics with Paul", duration: 5}),
+  makeScene({title: "Start with a question.", subtitle: "Build the explanation, one step at a time.", duration: 5, background: "#173835"})
+];
+let selected = 0;
+let position = 0;
+let playing = false;
+let exporting = false;
+let lastFrame = 0;
+let loadedAsset = null;
+let audioContext;
+let audioDestination;
+let recorder;
+let exportChunks = [];
+let pendingSeek = null;
+
+function makeScene(values = {}) {
+  return {id: crypto.randomUUID(), type: "title", title: "", subtitle: "", duration: 5,
+    trim: 0, fit: "contain", fontSize: 94, background: "#ecebe6",
+    foreground: "#162b2a", accent: "#a45237", ...values};
+}
+function totalDuration() { return scenes.reduce((sum, scene) => sum + scene.duration, 0); }
+function sceneAt(time) {
+  let start = 0;
+  for (let i = 0; i < scenes.length; i++) {
+    if (time < start + scenes[i].duration || i === scenes.length - 1) return {scene: scenes[i], local: time - start, index: i};
+    start += scenes[i].duration;
+  }
+}
+function startOf(index) { return scenes.slice(0, index).reduce((sum, scene) => sum + scene.duration, 0); }
+function status(message) { $("status").textContent = message; }
+function format(seconds) {
+  return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+}
+function stop() {
+  playing = false;
+  video.pause();
+  $("play").textContent = "Play";
+}
+function selectScene(index) {
+  if (exporting) return;
+  stop();
+  selected = index;
+  position = startOf(index);
+  refresh();
+}
+function refresh() {
+  const scene = scenes[selected];
+  $("scenes").replaceChildren();
+  $("timeline").replaceChildren();
+  scenes.forEach((item, index) => {
+    const button = document.createElement("button");
+    button.className = "scene" + (selected === index ? " selected" : "");
+    button.textContent = item.title.replaceAll("\n", " ") || (item.type === "video" ? "Video" : "Title card");
+    const meta = document.createElement("small");
+    meta.textContent = item.duration.toFixed(1) + "s · " + item.type + (item.type === "video" && !assets.has(item.assetId) ? " · relink footage" : "");
+    button.append(meta);
+    button.onclick = () => selectScene(index);
+    $("scenes").append(button);
+    const segment = document.createElement("button");
+    segment.textContent = item.title || "Video";
+    segment.className = selected === index ? "selected" : "";
+    segment.style.flex = item.duration + " 0 110px";
+    segment.onclick = () => selectScene(index);
+    $("timeline").append(segment);
+  });
+  for (const key of controls) {
+    const property = key === "font-size" ? "fontSize" : key;
+    $(key).value = scene[property];
+  }
+  $("duration").max = scene.type === "video" && assets.has(scene.assetId)
+    ? Math.max(0.05, assets.get(scene.assetId).duration - scene.trim) : 3600;
+  $("video-controls").hidden = scene.type !== "video";
+  $("media-info").textContent = scene.type === "video"
+    ? (assets.has(scene.assetId) ? "Source: " + assets.get(scene.assetId).name : "Import the original file with the same name to relink this scene.") : "";
+  $("delete").disabled = scenes.length === 1;
+  $("scrub").max = totalDuration();
+  position = Math.min(position, totalDuration());
+  draw();
+}
+for (const key of controls) {
+  $(key).addEventListener("input", () => {
+    if (exporting) return;
+    stop();
+    const scene = scenes[selected];
+    const property = key === "font-size" ? "fontSize" : key;
+    let value = $(key).value;
+    if (["duration", "trim", "font-size"].includes(key)) {
+      value = Number(value);
+      if (!Number.isFinite(value)) return;
+      value = Math.max(key === "trim" ? 0 : key === "duration" ? 0.05 : 36, value);
+    }
+    scene[property] = value;
+    if (scene.type === "video" && assets.has(scene.assetId)) {
+      const max = assets.get(scene.assetId).duration;
+      scene.trim = Math.min(scene.trim, Math.max(0, max - 0.05));
+      scene.duration = Math.min(scene.duration, max - scene.trim);
+    }
+    position = startOf(selected);
+    refresh();
+  });
+}
+function addTitle() {
+  scenes.push(makeScene({title: "Your next idea", subtitle: "Add a clear explanation."}));
+  selectScene(scenes.length - 1);
+}
+$("add-title").onclick = addTitle;
+$("duplicate").onclick = () => {
+  scenes.splice(selected + 1, 0, {...scenes[selected], id: crypto.randomUUID()});
+  selectScene(selected + 1);
+};
+$("delete").onclick = () => {
+  if (scenes.length < 2) return;
+  scenes.splice(selected, 1);
+  selectScene(Math.min(selected, scenes.length - 1));
+};
+for (const [id, offset] of [["earlier", -1], ["later", 1]]) {
+  $(id).onclick = () => {
+    const destination = selected + offset;
+    if (destination < 0 || destination >= scenes.length) return;
+    [scenes[selected], scenes[destination]] = [scenes[destination], scenes[selected]];
+    selectScene(destination);
+  };
+}
+function readMetadata(file) {
+  return new Promise((resolve, reject) => {
+    const probe = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    probe.preload = "metadata";
+    const timeout = setTimeout(() => { URL.revokeObjectURL(url); reject(new Error("Could not read this video.")); }, 15000);
+    probe.onloadedmetadata = () => {
+      clearTimeout(timeout);
+      if (!Number.isFinite(probe.duration) || probe.duration <= 0) {
+        URL.revokeObjectURL(url);
+        reject(new Error("Video needs a finite, readable duration."));
+      } else resolve({name: file.name, url, duration: probe.duration});
+    };
+    probe.onerror = () => { clearTimeout(timeout); URL.revokeObjectURL(url); reject(new Error("Unsupported or damaged video: " + file.name)); };
+    probe.src = url;
+  });
+}
+$("media").onchange = async (event) => {
+  for (const file of event.target.files) {
+    try {
+      const asset = await readMetadata(file);
+      const missing = scenes.filter(s => s.type === "video" && s.assetName === file.name && !assets.has(s.assetId));
+      if (missing.length) {
+        missing.forEach(s => assets.set(s.assetId, asset));
+      } else {
+        const id = crypto.randomUUID();
+        assets.set(id, asset);
+        scenes.push(makeScene({type: "video", title: "", subtitle: "", assetId: id, assetName: file.name,
+          duration: asset.duration, foreground: "#ffffff", background: "#101217"}));
+      }
+      status("Imported " + file.name);
+    } catch (error) { status(error.message); }
+  }
+  event.target.value = "";
+  selectScene(scenes.length - 1);
+};
+function wrap(text, maxWidth, font) {
+  ctx.font = font;
+  const result = [];
+  for (const line of text.split("\n")) {
+    let current = "";
+    for (const word of line.split(" ")) {
+      const next = current ? current + " " + word : word;
+      if (ctx.measureText(next).width > maxWidth && current) { result.push(current); current = word; }
+      else current = next;
+    }
+    result.push(current);
+  }
+  return result;
+}
+function draw() {
+  const {scene, local} = sceneAt(position);
+  ctx.fillStyle = scene.background;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  let missing = false;
+  if (scene.type === "video") {
+    const asset = assets.get(scene.assetId);
+    if (asset) {
+      const target = scene.trim + Math.max(0, local);
+      if (loadedAsset !== scene.assetId) {
+        video.pause();
+        loadedAsset = scene.assetId;
+        pendingSeek = target;
+        video.src = asset.url;
+        video.load();
+      } else if (video.readyState >= 2 && !video.seeking) {
+        if (Math.abs(video.currentTime - target) > (playing ? 0.3 : 0.03)) {
+          video.currentTime = Math.min(target, asset.duration - 0.001);
+        }
+        if (playing && video.paused) video.play().catch(() => { stop(); status("Video playback failed. Try another browser or file."); });
+        const scale = scene.fit === "cover"
+          ? Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight)
+          : Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+        const w = video.videoWidth * scale, h = video.videoHeight * scale;
+        ctx.drawImage(video, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+      }
+    } else missing = true;
+    if (scene.title || scene.subtitle) {
+      const gradient = ctx.createLinearGradient(0, 500, 0, 1080);
+      gradient.addColorStop(0, "transparent"); gradient.addColorStop(1, "#000b");
+      ctx.fillStyle = gradient; ctx.fillRect(0, 0, 1920, 1080);
+    }
+  } else {
+    if (!video.paused) video.pause();
+    ctx.fillStyle = scene.accent;
+    ctx.fillRect(130, 170, 95, 8);
+    ctx.globalAlpha = 0.1;
+    ctx.strokeStyle = scene.foreground; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(1750, 170, 290, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(1750, 170, 240, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  const progress = Math.min(1, Math.max(0, local / 0.65));
+  const ease = 1 - Math.pow(1 - progress, 3);
+  const font = "500 " + scene.fontSize + "px Georgia";
+  const lines = wrap(missing ? "Relink your original footage" : scene.title, 1570, font);
+  ctx.globalAlpha = ease;
+  ctx.fillStyle = scene.foreground;
+  ctx.font = font;
+  const y = (scene.type === "video" ? 790 - (lines.length - 1) * scene.fontSize * 1.15 : 380) + (1 - ease) * 30;
+  lines.slice(0, 5).forEach((line, i) => ctx.fillText(line, 130, y + i * scene.fontSize * 1.15));
+  ctx.font = "34px Arial";
+  const subY = Math.min(1000, y + Math.min(lines.length, 5) * scene.fontSize * 1.15 + 40);
+  wrap(scene.subtitle, 1570, "34px Arial").slice(0, 2).forEach((line, i) => ctx.fillText(line, 135, subY + i * 44));
+  ctx.globalAlpha = 1;
+  $("scrub").value = position;
+  $("time").value = format(position) + " / " + format(totalDuration());
+}
+video.addEventListener("loadeddata", () => {
+  if (pendingSeek !== null) { video.currentTime = pendingSeek; pendingSeek = null; }
+});
+video.addEventListener("error", () => {
+  stop();
+  status("The video could not be decoded. Import an H.264 MP4 or a browser-supported WebM.");
+  if (recorder?.state === "recording") recorder.stop();
+});
+function frame(timestamp) {
+  if (playing) {
+    const dt = lastFrame ? Math.min(0.1, (timestamp - lastFrame) / 1000) : 0;
+    // Wait for local video to load or seek, preserving its first frames.
+    const active = sceneAt(position).scene;
+    const canAdvance = active.type !== "video" || (loadedAsset === active.assetId && video.readyState >= 2 && !video.seeking);
+    if (canAdvance) position += dt;
+    if (position >= totalDuration()) {
+      position = totalDuration();
+      stop();
+      if (recorder?.state === "recording") recorder.stop();
+    }
+  }
+  lastFrame = timestamp;
+  draw();
+  requestAnimationFrame(frame);
+}
+async function enableAudio() {
+  if (!audioContext) {
+    audioContext = new AudioContext();
+    audioDestination = audioContext.createMediaStreamDestination();
+    const source = audioContext.createMediaElementSource(video);
+    source.connect(audioContext.destination);
+    source.connect(audioDestination);
+  }
+  await audioContext.resume();
+}
+$("play").onclick = async () => {
+  if (playing) return stop();
+  await enableAudio();
+  if (position >= totalDuration()) position = 0;
+  playing = true; lastFrame = 0; $("play").textContent = "Pause";
+};
+$("scrub").oninput = () => { if (exporting) return; stop(); position = Number($("scrub").value); draw(); };
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a"); a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+$("save").onclick = () => {
+  download(new Blob([JSON.stringify({version: 1, scenes}, null, 2)], {type: "application/json"}), "paul-video-project.json");
+  status("Saved project settings. Keep your original video files to relink them when reopening.");
+};
+$("open").onclick = () => $("project-file").click();
+$("project-file").onchange = async (event) => {
+  try {
+    const file = event.target.files[0]; if (!file) return;
+    const data = JSON.parse(await file.text());
+    if (data.version !== 1 || !Array.isArray(data.scenes) || !data.scenes.length || data.scenes.length > 200) throw new Error("Invalid project file.");
+    const next = data.scenes.map(s => {
+      if (!["video", "title"].includes(s.type) || !Number.isFinite(s.duration) || s.duration < 0.05 || s.duration > 3600) throw new Error("Invalid scene duration or type.");
+      if (![s.background, s.foreground, s.accent].every(c => /^#[0-9a-f]{6}$/i.test(c))) throw new Error("Invalid scene color.");
+      if (!Number.isFinite(s.fontSize) || s.fontSize < 36 || s.fontSize > 128 || !Number.isFinite(s.trim) || s.trim < 0) throw new Error("Invalid scene settings.");
+      return makeScene({...s, title: String(s.title).slice(0, 500), subtitle: String(s.subtitle).slice(0, 500), fit: s.fit === "cover" ? "cover" : "contain"});
+    });
+    scenes = next; selectScene(0);
+    status("Project opened. Import original videos with matching filenames to relink missing footage.");
+  } catch (error) { status("Could not open project: " + error.message); }
+  event.target.value = "";
+};
+$("export").onclick = async () => {
+  if (exporting) return;
+  if (scenes.some(s => s.type === "video" && !assets.has(s.assetId))) return status("Relink missing footage before exporting.");
+  if (!window.MediaRecorder || !canvas.captureStream) return status("Video export requires a browser supporting MediaRecorder and canvas.captureStream, such as desktop Chrome or Edge.");
+  const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find(m => MediaRecorder.isTypeSupported(m));
+  if (!mime) return status("This browser cannot record WebM. Try desktop Chrome or Edge.");
+  let stream;
+  try {
+    stop(); await document.fonts.ready; await enableAudio();
+    stream = canvas.captureStream(30);
+    audioDestination.stream.getAudioTracks().forEach(t => stream.addTrack(t.clone()));
+    exportChunks = [];
+    recorder = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 12000000});
+    recorder.ondataavailable = e => { if (e.data.size) exportChunks.push(e.data); };
+    recorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      if (exportChunks.length) download(new Blob(exportChunks, {type: mime}), "paul-studio-export.webm");
+      exporting = false;
+      document.querySelectorAll("button,input,textarea,select").forEach(el => el.disabled = false);
+      document.querySelectorAll(".button").forEach(el => el.style.pointerEvents = "");
+      $("export").textContent = "Export video";
+      refresh();
+      status("Recording finished. Check your exported video before publishing.");
+    };
+    recorder.onerror = () => { stop(); status("Export failed. Try a shorter project."); if (recorder.state !== "inactive") recorder.stop(); };
+    exporting = true;
+    document.querySelectorAll("button,input,textarea,select").forEach(el => el.disabled = true);
+    document.querySelectorAll(".button").forEach(el => el.style.pointerEvents = "none");
+    $("export").textContent = "Recording…";
+    position = 0; loadedAsset = null; lastFrame = 0;
+    draw();
+    recorder.start(1000);
+    playing = true;
+    status("Exporting at playback speed. Keep this tab visible and wait until the download starts.");
+  } catch (error) {
+    stream?.getTracks().forEach(t => t.stop());
+    exporting = false; stop();
+    document.querySelectorAll("button,input,textarea,select").forEach(el => el.disabled = false);
+    document.querySelectorAll(".button").forEach(el => el.style.pointerEvents = "");
+    $("export").textContent = "Export video";
+    status("Export failed: " + error.message);
+  }
+};
+refresh();
+requestAnimationFrame(frame);
