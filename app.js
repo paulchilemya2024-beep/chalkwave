@@ -12,6 +12,7 @@ let selected = 0;
 let position = 0;
 let playing = false;
 let exporting = false;
+let deterministic = false;
 let lastFrame = 0;
 let loadedAsset = null;
 let audioContext;
@@ -21,9 +22,9 @@ let exportChunks = [];
 let pendingSeek = null;
 
 // Typography and motion tuned for calm, launch-video-style title cards.
-const TITLE_FONT = '"Fraunces", Georgia, "Times New Roman", serif';
-const TITLE_WEIGHT = "600";
-const SUB_FONT = '"Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
+const TITLE_FONT = '"Instrument Serif", Georgia, "Times New Roman", serif';
+const TITLE_WEIGHT = "400";
+const SUB_FONT = '"DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
 const SUB_FONT_SPEC = '500 36px ' + SUB_FONT;
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 // Expo-out: fast start, long gentle settle — reads as intentional rather than snappy.
@@ -188,6 +189,45 @@ function wrap(text, maxWidth, font) {
   }
   return result;
 }
+// Paint the current <video> frame into the canvas with the chosen framing.
+function drawFrame(fit) {
+  if (!video.videoWidth || !video.videoHeight) return;
+  const scale = fit === "cover"
+    ? Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight)
+    : Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+  const w = video.videoWidth * scale, h = video.videoHeight * scale;
+  ctx.drawImage(video, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+}
+// Deterministically load and seek the source video to an exact time, resolving
+// only once the frame at that time is decoded and ready to paint. This is what
+// lets export step frame-by-frame instead of recording in real time.
+function seekVideoTo(assetId, target) {
+  return new Promise((resolve, reject) => {
+    const asset = assets.get(assetId);
+    if (!asset) return resolve();
+    const t = Math.min(Math.max(0, target), Math.max(0, asset.duration - 0.001));
+    const done = () => { cleanup(); resolve(); };
+    const fail = () => { cleanup(); reject(new Error("Could not decode " + asset.name)); };
+    const timer = setTimeout(fail, 15000);
+    function cleanup() {
+      clearTimeout(timer);
+      video.removeEventListener("seeked", done);
+      video.removeEventListener("error", fail);
+    }
+    video.addEventListener("error", fail, {once: true});
+    if (loadedAsset !== assetId) {
+      loadedAsset = assetId;
+      video.addEventListener("seeked", done, {once: true});
+      video.addEventListener("loadeddata", () => { video.currentTime = t; }, {once: true});
+      video.src = asset.url;
+      video.load();
+      return;
+    }
+    if (Math.abs(video.currentTime - t) < 0.0005 && video.readyState >= 2 && !video.seeking) return done();
+    video.addEventListener("seeked", done, {once: true});
+    video.currentTime = t;
+  });
+}
 function draw() {
   const {scene, local} = sceneAt(position);
   ctx.fillStyle = scene.background;
@@ -197,7 +237,12 @@ function draw() {
     const asset = assets.get(scene.assetId);
     if (asset) {
       const target = scene.trim + Math.max(0, local);
-      if (loadedAsset !== scene.assetId) {
+      // In deterministic (frame-accurate) export, seekVideoTo() has already
+      // loaded and seeked the source to the exact frame, so draw() must not
+      // mutate currentTime or start playback — it only paints the ready frame.
+      if (deterministic) {
+        if (video.readyState >= 2) drawFrame(scene.fit);
+      } else if (loadedAsset !== scene.assetId) {
         video.pause();
         loadedAsset = scene.assetId;
         pendingSeek = target;
@@ -208,11 +253,7 @@ function draw() {
           video.currentTime = Math.min(target, asset.duration - 0.001);
         }
         if (playing && video.paused) video.play().catch(() => { stop(); status("Video playback failed. Try another browser or file."); });
-        const scale = scene.fit === "cover"
-          ? Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight)
-          : Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
-        const w = video.videoWidth * scale, h = video.videoHeight * scale;
-        ctx.drawImage(video, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+        drawFrame(scene.fit);
       }
     } else missing = true;
     if (scene.title || scene.subtitle) {
@@ -335,6 +376,103 @@ $("project-file").onchange = async (event) => {
   } catch (error) { status("Could not open project: " + error.message); }
   event.target.value = "";
 };
+const EXPORT_LABEL = "Export (real-time, with audio)";
+const PRECISE_LABEL = "Export (frame-accurate · beta)";
+function lockUI(activeId, label) {
+  exporting = true;
+  document.querySelectorAll("button,input,textarea,select").forEach(el => el.disabled = true);
+  document.querySelectorAll(".button").forEach(el => el.style.pointerEvents = "none");
+  $(activeId).disabled = false; // keep the active control usable (e.g. to cancel)
+  $(activeId).textContent = label;
+}
+function unlockUI() {
+  exporting = false; deterministic = false; cancelRequested = false;
+  document.querySelectorAll("button,input,textarea,select").forEach(el => el.disabled = false);
+  document.querySelectorAll(".button").forEach(el => el.style.pointerEvents = "");
+  $("export").textContent = EXPORT_LABEL;
+  $("export-precise").textContent = PRECISE_LABEL;
+  refresh();
+}
+
+// Frame-accurate export: render every frame deterministically (waiting for each
+// source-video frame to decode) and feed the canvas through a WebCodecs
+// VideoFrame -> MediaStreamTrackGenerator track, which MediaRecorder muxes to
+// WebM. Unlike the real-time path, timing never depends on wall-clock speed, so
+// loading pauses and dropped frames can't leak into the output. Video only for
+// now; use the real-time export when you need source audio in the file.
+let cancelRequested = false;
+let exportErrorMsg = "";
+$("export-precise").onclick = async () => {
+  if (exporting) { cancelRequested = true; status("Cancelling…"); return; }
+  if (scenes.some(s => s.type === "video" && !assets.has(s.assetId))) return status("Relink missing footage before exporting.");
+  if (!window.MediaStreamTrackGenerator || typeof window.VideoFrame !== "function" || !window.MediaRecorder) {
+    return status("Frame-accurate export needs WebCodecs + MediaStreamTrackGenerator (desktop Chrome or Edge). Use the real-time export instead.");
+  }
+  const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find(m => MediaRecorder.isTypeSupported(m));
+  if (!mime) return status("This browser cannot record WebM. Try desktop Chrome or Edge.");
+  const fps = 30;
+  const total = totalDuration();
+  const frameCount = Math.max(1, Math.round(total * fps));
+  let generator, writer, stream;
+  try {
+    stop(); await document.fonts.ready;
+    generator = new MediaStreamTrackGenerator({kind: "video"});
+    writer = generator.writable.getWriter();
+    stream = new MediaStream([generator]);
+    exportChunks = [];
+    recorder = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 12000000});
+    recorder.ondataavailable = e => { if (e.data.size) exportChunks.push(e.data); };
+    recorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      if (exportErrorMsg) {
+        status("Frame-accurate export failed: " + exportErrorMsg);
+      } else if (!cancelRequested && exportChunks.length) {
+        download(new Blob(exportChunks, {type: "video/webm"}), "chalkwave-export.webm");
+        status("Frame-accurate render finished. Decode or play the file to confirm timing and resolution before publishing.");
+      } else {
+        status(cancelRequested ? "Export cancelled." : "Nothing was recorded. Try the real-time export.");
+      }
+      exportErrorMsg = "";
+      unlockUI();
+    };
+    recorder.onerror = () => { status("Export failed while encoding."); if (recorder.state !== "inactive") recorder.stop(); };
+
+    cancelRequested = false;
+    exportErrorMsg = "";
+    deterministic = true;
+    lockUI("export-precise", "Rendering 0%");
+    loadedAsset = null;
+    recorder.start();
+    const frameDur = Math.round(1e6 / fps);
+    for (let f = 0; f < frameCount; f++) {
+      if (cancelRequested) break;
+      position = Math.min(total, f / fps);
+      const {scene, local} = sceneAt(position);
+      if (scene.type === "video" && assets.has(scene.assetId)) {
+        await seekVideoTo(scene.assetId, scene.trim + Math.max(0, local));
+      }
+      await writer.ready;
+      draw();
+      const vf = new VideoFrame(canvas, {timestamp: f * frameDur, duration: frameDur});
+      await writer.write(vf);
+      vf.close();
+      $("export-precise").textContent = "Rendering " + Math.round((f + 1) / frameCount * 100) + "% (cancel)";
+    }
+    await writer.close();
+    if (recorder.state !== "inactive") recorder.stop();
+  } catch (error) {
+    exportErrorMsg = error.message || String(error);
+    try { await writer?.abort(); } catch {}
+    stream?.getTracks().forEach(t => t.stop());
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop(); // onstop reports exportErrorMsg and unlocks the UI
+    } else {
+      status("Frame-accurate export failed: " + exportErrorMsg);
+      exportErrorMsg = "";
+      unlockUI();
+    }
+  }
+};
 $("export").onclick = async () => {
   if (exporting) return;
   if (scenes.some(s => s.type === "video" && !assets.has(s.assetId))) return status("Relink missing footage before exporting.");
@@ -352,18 +490,11 @@ $("export").onclick = async () => {
     recorder.onstop = () => {
       stream.getTracks().forEach(t => t.stop());
       if (exportChunks.length) download(new Blob(exportChunks, {type: mime}), "chalkwave-export.webm");
-      exporting = false;
-      document.querySelectorAll("button,input,textarea,select").forEach(el => el.disabled = false);
-      document.querySelectorAll(".button").forEach(el => el.style.pointerEvents = "");
-      $("export").textContent = "Export video";
-      refresh();
+      unlockUI();
       status("Recording finished. Check your exported video before publishing.");
     };
     recorder.onerror = () => { stop(); status("Export failed. Try a shorter project."); if (recorder.state !== "inactive") recorder.stop(); };
-    exporting = true;
-    document.querySelectorAll("button,input,textarea,select").forEach(el => el.disabled = true);
-    document.querySelectorAll(".button").forEach(el => el.style.pointerEvents = "none");
-    $("export").textContent = "Recording…";
+    lockUI("export", "Recording…");
     position = 0; loadedAsset = null; lastFrame = 0;
     draw();
     recorder.start(1000);
@@ -371,10 +502,7 @@ $("export").onclick = async () => {
     status("Exporting at playback speed. Keep this tab visible and wait until the download starts.");
   } catch (error) {
     stream?.getTracks().forEach(t => t.stop());
-    exporting = false; stop();
-    document.querySelectorAll("button,input,textarea,select").forEach(el => el.disabled = false);
-    document.querySelectorAll(".button").forEach(el => el.style.pointerEvents = "");
-    $("export").textContent = "Export video";
+    stop(); unlockUI();
     status("Export failed: " + error.message);
   }
 };

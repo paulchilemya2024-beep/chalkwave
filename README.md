@@ -17,7 +17,9 @@ from this folder, then open http://localhost:8000.
 - Arrange, duplicate, delete, and trim scenes.
 - Edit titles, supporting text, colors, text size, and video fit.
 - Timeline seeking and sequential playback.
-- Export to WebM using canvas capture and MediaRecorder, including source video audio through Web Audio.
+- Two export paths to WebM:
+  - **Real-time (with audio):** canvas capture + MediaRecorder, including source video audio through Web Audio. Records at playback speed.
+  - **Frame-accurate (beta, video only):** a deterministic renderer that steps through every frame, waits for each source-video frame to decode, and feeds the canvas through a WebCodecs `VideoFrame` → `MediaStreamTrackGenerator` track that MediaRecorder muxes. Timing never depends on wall-clock speed, so loading pauses and dropped frames cannot leak into the output. No source audio yet — use the real-time path when you need audio in the file.
 - Save/open JSON project settings. Reimport original video files with the same names to relink footage.
 
 Files stay local to your browser. Project JSON contains settings and original filenames, not video data.
@@ -26,9 +28,11 @@ Files stay local to your browser. Project JSON contains settings and original fi
 
 This is an initial implementation, not a production editor. JavaScript syntax was checked. Browser playback, video audio, export quality, and project reopening need end-to-end testing: the preview tool was unavailable during creation.
 
-Export records at playback speed. Keep the tab visible. Video loading and seek pauses can appear in the recording and timing can vary by device. Record short projects first and inspect the result.
+The **real-time** export records at playback speed: keep the tab visible, and expect that video loading and seek pauses can appear in the recording with timing that varies by device.
 
-WebM export is implemented. MP4 export, frame-accurate rendering, multi-track editing, captions, background music, undo/redo, waveform views, and GPU effects remain future work. There is no speech generation or automatic video generation. Longer projects can consume substantial browser memory.
+The **frame-accurate** export (beta) removes that real-time dependency by rendering deterministically, but has **not yet been verified end to end against a decoded output file** — treat it as beta until you have confirmed a render's duration, frame count, and resolution. It requires a browser with WebCodecs and `MediaStreamTrackGenerator` (recent desktop Chrome or Edge), carries no source audio yet, and still produces WebM.
+
+WebM export is implemented on both paths. Deterministic **audio** (narration/music and source audio muxed in the frame-accurate render, likely via an `OfflineAudioContext` pass), MP4 export, multi-track editing, captions, background music, undo/redo, waveform views, and GPU effects remain future work. There is no speech generation or automatic video generation. Longer projects can consume substantial browser memory.
 
 The design starts with calm typography and simple motion. High-quality finished videos also depend on your source footage, sound, script, pacing, and editing choices.
 
@@ -38,8 +42,9 @@ The design starts with calm typography and simple motion. High-quality finished 
 2. Import a short MP4 with speech, trim it, and verify its sound and ending.
 3. Put two videos back-to-back and check the boundary.
 4. Export a title-video-title sequence and inspect sync, pauses, and resolution.
-5. Save a project, reload, reopen, and relink the original footage.
-6. Test invalid project JSON, unsupported video, and deleting the last scene.
+5. Run the frame-accurate export on the same sequence, then decode the file (for example `ffprobe chalkwave-export.webm`) and confirm its duration matches the timeline, its frame count is `duration x 30`, and its resolution is 1920x1080. Compare the title-card motion to the preview.
+6. Save a project, reload, reopen, and relink the original footage.
+7. Test invalid project JSON, unsupported video, and deleting the last scene. Cancel a frame-accurate render midway and confirm the UI recovers.
 
 ## Architecture
 
