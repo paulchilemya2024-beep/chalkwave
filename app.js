@@ -20,6 +20,16 @@ let recorder;
 let exportChunks = [];
 let pendingSeek = null;
 
+// Typography and motion tuned for calm, launch-video-style title cards.
+const TITLE_FONT = '"Fraunces", Georgia, "Times New Roman", serif';
+const TITLE_WEIGHT = "600";
+const SUB_FONT = '"Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
+const SUB_FONT_SPEC = '500 36px ' + SUB_FONT;
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+// Expo-out: fast start, long gentle settle — reads as intentional rather than snappy.
+const easeOutExpo = (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t));
+const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+
 function makeScene(values = {}) {
   return {id: crypto.randomUUID(), type: "title", title: "", subtitle: "", duration: 5,
     trim: 0, fit: "contain", fontSize: 94, background: "#ecebe6",
@@ -212,26 +222,47 @@ function draw() {
     }
   } else {
     if (!video.paused) video.pause();
-    ctx.fillStyle = scene.accent;
-    ctx.fillRect(130, 170, 95, 8);
-    ctx.globalAlpha = 0.1;
+    // Soft radial depth so flat fills feel lit, not printed.
+    const glow = ctx.createRadialGradient(1620, 150, 80, 1620, 150, 1100);
+    glow.addColorStop(0, scene.accent + "22");
+    glow.addColorStop(1, "transparent");
+    ctx.fillStyle = glow; ctx.fillRect(0, 0, 1920, 1080);
+    // Breathing concentric geometry — slow, almost subliminal motion.
+    const breathe = 1 + Math.sin(position * 0.6) * 0.012;
+    ctx.globalAlpha = 0.09;
     ctx.strokeStyle = scene.foreground; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(1750, 170, 290, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(1750, 170, 240, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(1750, 170, 290 * breathe, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(1750, 170, 240 * breathe, 0, Math.PI * 2); ctx.stroke();
     ctx.globalAlpha = 1;
+    // Accent bar draws itself in from the left on entrance.
+    const bar = easeOutExpo(clamp01(local / 0.55));
+    ctx.fillStyle = scene.accent;
+    ctx.fillRect(130, 170, 95 * bar, 8);
   }
-  const progress = Math.min(1, Math.max(0, local / 0.65));
-  const ease = 1 - Math.pow(1 - progress, 3);
-  const font = "500 " + scene.fontSize + "px Georgia";
-  const lines = wrap(missing ? "Relink your original footage" : scene.title, 1570, font);
-  ctx.globalAlpha = ease;
+  // Lines reveal one after another and settle upward; the whole block fades
+  // out over the scene's final beat so cuts never feel abrupt.
+  const titleFont = TITLE_WEIGHT + " " + scene.fontSize + "px " + TITLE_FONT;
+  const lines = wrap(missing ? "Relink your original footage" : scene.title, 1570, titleFont).slice(0, 5);
+  const subLines = wrap(scene.subtitle, 1570, SUB_FONT_SPEC).slice(0, 2);
+  const outFade = scene.duration > 1.2 ? easeOutCubic((scene.duration - local) / 0.45) : 1;
+  const lineH = scene.fontSize * 1.14;
+  const baseY = scene.type === "video" ? 790 - (lines.length - 1) * lineH : 380;
+  ctx.save();
   ctx.fillStyle = scene.foreground;
-  ctx.font = font;
-  const y = (scene.type === "video" ? 790 - (lines.length - 1) * scene.fontSize * 1.15 : 380) + (1 - ease) * 30;
-  lines.slice(0, 5).forEach((line, i) => ctx.fillText(line, 130, y + i * scene.fontSize * 1.15));
-  ctx.font = "34px Arial";
-  const subY = Math.min(1000, y + Math.min(lines.length, 5) * scene.fontSize * 1.15 + 40);
-  wrap(scene.subtitle, 1570, "34px Arial").slice(0, 2).forEach((line, i) => ctx.fillText(line, 135, subY + i * 44));
+  ctx.font = titleFont;
+  lines.forEach((line, i) => {
+    const p = easeOutExpo(clamp01((local - i * 0.12) / 0.6));
+    ctx.globalAlpha = p * outFade;
+    ctx.fillText(line, 130, baseY + i * lineH + (1 - p) * 46);
+  });
+  ctx.font = SUB_FONT_SPEC;
+  const subY = Math.min(1000, baseY + lines.length * lineH + 40);
+  subLines.forEach((line, i) => {
+    const p = easeOutExpo(clamp01((local - (0.18 + lines.length * 0.12 + i * 0.1)) / 0.6));
+    ctx.globalAlpha = p * outFade;
+    ctx.fillText(line, 135, subY + i * 48 + (1 - p) * 30);
+  });
+  ctx.restore();
   ctx.globalAlpha = 1;
   $("scrub").value = position;
   $("time").value = format(position) + " / " + format(totalDuration());
@@ -284,7 +315,7 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 $("save").onclick = () => {
-  download(new Blob([JSON.stringify({version: 1, scenes}, null, 2)], {type: "application/json"}), "paul-video-project.json");
+  download(new Blob([JSON.stringify({version: 1, scenes}, null, 2)], {type: "application/json"}), "chalkwave-project.json");
   status("Saved project settings. Keep your original video files to relink them when reopening.");
 };
 $("open").onclick = () => $("project-file").click();
@@ -320,7 +351,7 @@ $("export").onclick = async () => {
     recorder.ondataavailable = e => { if (e.data.size) exportChunks.push(e.data); };
     recorder.onstop = () => {
       stream.getTracks().forEach(t => t.stop());
-      if (exportChunks.length) download(new Blob(exportChunks, {type: mime}), "paul-studio-export.webm");
+      if (exportChunks.length) download(new Blob(exportChunks, {type: mime}), "chalkwave-export.webm");
       exporting = false;
       document.querySelectorAll("button,input,textarea,select").forEach(el => el.disabled = false);
       document.querySelectorAll(".button").forEach(el => el.style.pointerEvents = "");
