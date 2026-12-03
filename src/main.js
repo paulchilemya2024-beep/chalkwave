@@ -8,7 +8,7 @@ import { stop, enableAudio } from "./playback.js";
 import { selectScene, refresh } from "./ui.js";
 import { commit, undo, redo, updateButtons } from "./history.js";
 import { parseCaptions } from "./captions.js";
-import { loadProject, loadAssets, putAsset, clearAll } from "./db.js";
+import { loadProject, loadAssets, putAsset, deleteAssets, clearAll, usage } from "./db.js";
 import { enablePersist, schedulePersist } from "./persistence.js";
 import "./exporter.js";
 
@@ -319,10 +319,16 @@ requestAnimationFrame(frame);
     const project = await loadProject();
     ok = true;
     if (project && Array.isArray(project.scenes) && project.scenes.length) {
+      // Hydrate only the blobs this project still references; delete the rest.
+      // Safe here because the undo history is empty on boot (no delete+undo race).
+      const referenced = new Set(project.scenes.filter((s) => s.type === "video" && s.assetId).map((s) => s.assetId));
       const assetMap = await loadAssets();
+      const orphans = [];
       for (const [id, rec] of assetMap) {
-        assets.set(id, { name: rec.name, duration: rec.duration, url: URL.createObjectURL(rec.blob), blob: rec.blob });
+        if (referenced.has(id)) assets.set(id, { name: rec.name, duration: rec.duration, url: URL.createObjectURL(rec.blob), blob: rec.blob });
+        else orphans.push(id);
       }
+      if (orphans.length) deleteAssets(orphans).catch(() => { /* non-fatal */ });
       store.scenes = project.scenes.map((s) => makeScene({ ...s }));
       store.captions = Array.isArray(project.captions)
         ? project.captions.filter((c) => c && Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start && typeof c.text === "string")
@@ -339,8 +345,11 @@ requestAnimationFrame(frame);
         : "Restored your last session from this browser.");
     }
   } catch { ok = false; }
-  $("storage-info").textContent = ok
-    ? "Your work is saved automatically in this browser."
-    : "Automatic saving is unavailable in this browser.";
+  let note = ok ? "Your work is saved automatically in this browser." : "Automatic saving is unavailable in this browser.";
+  if (ok) {
+    const est = await usage();
+    if (est && Number.isFinite(est.usage)) note += " " + (est.usage / 1048576).toFixed(1) + " MB used.";
+  }
+  $("storage-info").textContent = note;
   enablePersist();
 })();

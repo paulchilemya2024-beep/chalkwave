@@ -26,7 +26,7 @@ Syntax-check every module with `npm run check`.
   - **Real-time (with audio):** canvas capture + MediaRecorder, including source video audio through Web Audio. Records at playback speed.
   - **Frame-accurate (beta):** a deterministic renderer that steps through every frame, waits for each source-video frame to decode, and feeds the canvas through a WebCodecs `VideoFrame` → `MediaStreamTrackGenerator` track that MediaRecorder muxes. Timing never depends on wall-clock speed, so loading pauses and dropped frames cannot leak into the output. Source audio is mixed deterministically too: each clip is decoded once and placed (trimmed) at its scene's start on an offline 48 kHz stereo timeline via `OfflineAudioContext`, then written frame-synced as WebCodecs `AudioData` on a second track. If WebCodecs audio is unavailable or no clip has decodable audio, it degrades cleanly to a video-only render.
 - Save/open JSON project settings. Reimport original video files with the same names to relink footage.
-- Automatic local persistence: the project and imported footage are saved to IndexedDB and restored on the next visit, so a reload doesn't force a relink. A "Forget saved session" button clears it; if storage is full or unavailable, the session still works and says so.
+- Automatic local persistence: the project and imported footage are saved to IndexedDB and restored on the next visit, so a reload doesn't force a relink. Footage from deleted scenes is garbage-collected on the next load, and current storage use is shown. A "Forget saved session" button clears it; if storage is full or unavailable, the session still works and says so.
 
 Files stay local to your browser. Project JSON contains settings and original filenames, not video data.
 

@@ -66,6 +66,18 @@ export function loadAssets() {
   }));
 }
 
+export function deleteAssets(ids) {
+  return writeTx("assets", t => { const s = t.objectStore("assets"); for (const id of ids) s.delete(id); });
+}
+
 export function clearAll() {
   return writeTx(["meta", "assets"], t => { t.objectStore("meta").clear(); t.objectStore("assets").clear(); });
+}
+
+// Best-effort storage estimate from the browser; null if not exposed.
+export async function usage() {
+  if (navigator.storage && navigator.storage.estimate) {
+    try { return await navigator.storage.estimate(); } catch { return null; }
+  }
+  return null;
 }
