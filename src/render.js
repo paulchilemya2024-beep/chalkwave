@@ -118,7 +118,7 @@ export async function buildTimelineAudio(frameCount, fps) {
 
 // The title templates a scene may use. Kept here so UI, validation and the
 // renderer agree on one list.
-export const TEMPLATES = ["statement", "chapter", "formula", "endcard"];
+export const TEMPLATES = ["statement", "chapter", "formula", "endcard", "quote", "twocolumn", "lowerthird"];
 
 // How long the text block holds before fading out over the scene's final beat.
 function sceneOutFade(scene, local) {
@@ -293,6 +293,53 @@ function drawTitleCard(scene, local) {
     revealLines(lines, { font: titleFont, x: 960, baseY: top + lineH * 0.78, lineH, align: "center", color: fg, delay: 0.15, stagger: 0.1, rise: 30, outFade, local });
     const subLines = wrap(scene.subtitle, 1400, SUB_FONT_SPEC).slice(0, 2);
     revealLines(subLines, { font: SUB_FONT_SPEC, x: 960, baseY: top + lines.length * lineH + 60, lineH: 48, align: "center", color: fg, delay: 0.35, stagger: 0.1, rise: 24, outFade, local });
+    return;
+  }
+
+  if (template === "quote") {
+    // Centered pull quote with a large faint quotation mark and attribution.
+    drawGlow(960, 540, accent);
+    ctx.save();
+    ctx.globalAlpha = 0.16 * easeOutExpo(clamp01(local / 0.5)) * outFade;
+    ctx.fillStyle = accent; ctx.textAlign = "left";
+    ctx.font = "700 300px " + TITLE_FONT;
+    ctx.fillText("“", 150, 430);
+    ctx.restore();
+    const lines = title.slice(0, 4);
+    const top = 520 - (lines.length * lineH) / 2;
+    revealLines(lines, { font: titleFont, x: 960, baseY: top + lineH * 0.78, lineH, align: "center", color: fg, stagger: 0.1, outFade, local });
+    const subLines = wrap(scene.subtitle, 1200, SUB_FONT_SPEC).slice(0, 1);
+    revealLines(subLines, { font: "500 36px " + SUB_FONT, x: 960, baseY: top + lines.length * lineH + 72, lineH: 48, align: "center", color: accent, delay: 0.3, rise: 24, outFade, local });
+    return;
+  }
+
+  if (template === "twocolumn") {
+    // Heading on the left, a block of supporting text on the right.
+    drawGlow(1620, 150, accent);
+    ctx.save(); ctx.fillStyle = accent; ctx.fillRect(130, 170, 95 * bar, 8); ctx.restore();
+    const leftLines = wrap(scene.title, 760, titleFont).slice(0, 6);
+    revealLines(leftLines, { font: titleFont, x: 130, baseY: 430, lineH, color: fg, outFade, local });
+    const bodyFont = "400 34px " + SUB_FONT;
+    const rightLines = wrap(scene.subtitle, 780, bodyFont).slice(0, 11);
+    revealLines(rightLines, { font: bodyFont, x: 1010, baseY: 436, lineH: 50, color: fg, delay: 0.25, stagger: 0.06, rise: 24, outFade, local });
+    return;
+  }
+
+  if (template === "lowerthird") {
+    // A name/role strip near the bottom with a vertical accent that grows in.
+    const nameSize = Math.round(scene.fontSize * 0.8);
+    const nameFont = TITLE_WEIGHT + " " + nameSize + "px " + TITLE_FONT;
+    const nameLineH = nameSize * 1.12;
+    const nameLines = wrap(scene.title, 1300, nameFont).slice(0, 2);
+    const baseY = 824;
+    const grow = easeOutExpo(clamp01(local / 0.5));
+    const barH = nameLines.length * nameLineH + 54;
+    ctx.save(); ctx.globalAlpha = outFade; ctx.fillStyle = accent;
+    ctx.fillRect(130, baseY - nameSize * 0.78, 10, barH * grow);
+    ctx.restore();
+    revealLines(nameLines, { font: nameFont, x: 172, baseY, lineH: nameLineH, color: fg, outFade, local });
+    const roleLines = wrap(scene.subtitle, 1300, SUB_FONT_SPEC).slice(0, 1);
+    revealLines(roleLines, { font: "500 32px " + SUB_FONT, x: 172, baseY: baseY + nameLines.length * nameLineH + 18, lineH: 44, color: accent, delay: 0.2, rise: 20, outFade, local });
     return;
   }
 

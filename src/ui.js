@@ -15,6 +15,9 @@ const TEMPLATE_HINTS = {
   chapter: "Section intro. Supporting text is the eyebrow label (e.g. “Chapter 1”); title is the section name.",
   formula: "Centered callout for mathematics. Title is the formula; supporting text is the caption below it.",
   endcard: "Centered closing card. Title and supporting text are centered in the frame.",
+  quote: "Centered pull quote. Title is the quote; supporting text is the attribution.",
+  twocolumn: "Heading on the left, supporting text as a block on the right.",
+  lowerthird: "A name/role strip near the bottom. Title is the name; supporting text is the role.",
 };
 
 export function selectScene(index) {
