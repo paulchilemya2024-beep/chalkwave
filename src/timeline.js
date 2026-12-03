@@ -7,7 +7,9 @@ export function makeScene(values = {}) {
   return {
     id: crypto.randomUUID(), type: "title", template: "statement", title: "", subtitle: "", duration: 5,
     trim: 0, fit: "contain", fontSize: 94, background: "#ecebe6",
-    foreground: "#162b2a", accent: "#a45237", ...values,
+    foreground: "#162b2a", accent: "#a45237",
+    expr: "sin(x)", xmin: -6.5, xmax: 6.5, // plot scenes only; ignored otherwise
+    ...values,
   };
 }
 

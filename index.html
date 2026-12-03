@@ -9,7 +9,7 @@
 <main>
 <aside>
 <h2>Scenes</h2>
-<div class="actions"><button id="add-title">Add title</button><label class="button" for="media">Import video</label></div>
+<div class="actions"><button id="add-title">Add title</button><button id="add-plot">Add plot</button><label class="button" for="media">Import video</label></div>
 <div class="actions"><button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button></div>
 <input id="media" type="file" accept="video/*" multiple hidden><input id="project-file" type="file" accept=".json" hidden>
 <div id="scenes"></div>
@@ -42,6 +42,12 @@
 <label>Trim start in seconds<input id="trim" type="number" min="0" step="0.1"></label>
 <label>Video framing<select id="fit"><option value="contain">Fit entire video</option><option value="cover">Fill frame</option></select></label>
 <p id="media-info" class="hint"></p>
+</div>
+<div id="plot-controls" hidden>
+<label>Function f(x)<input id="expr" type="text" placeholder="sin(x)"></label>
+<label>x minimum<input id="xmin" type="number" step="0.5"></label>
+<label>x maximum<input id="xmax" type="number" step="0.5"></label>
+<p class="hint">Use x with sin, cos, tan, exp, log, sqrt, pow, abs… e.g. <code>exp(-x*x)</code> or <code>x*x*x - x</code>.</p>
 </div>
 <label>Text size<input id="font-size" type="range" min="36" max="128" step="2"></label>
 <label>Background<input id="background" type="color"></label>

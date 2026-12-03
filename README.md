@@ -18,7 +18,8 @@ Syntax-check every module with `npm run check`.
 - Import multiple browser-supported local videos.
 - Arrange, duplicate, delete, and trim scenes. Reorder by dragging timeline segments, or with the move-earlier/later buttons.
 - Edit titles, supporting text, colors, text size, and video fit.
-- Title-card templates — Statement, Chapter intro, Formula callout, and End card — each with its own layout and entrance motion. The two text fields take on a role per template (an inline hint explains which).
+- Title-card templates — Statement, Chapter intro, Formula callout, End card, Quote, Two column, and Lower third — each with its own layout and entrance motion. The two text fields take on a role per template (an inline hint explains which).
+- Plot scenes: an animated `y = f(x)` graph with grid and axes for mathematics lessons. Type a function of `x` (sin, cos, exp, sqrt, pow, …) and an x range; the curve draws itself in. (For a static, typeset-looking formula, use the Formula-callout title template; full LaTeX typesetting is out of scope for a zero-dependency build.)
 - Undo/redo (buttons or Ctrl/Cmd+Z and Ctrl+Shift+Z / Ctrl+Y) over the scene list. Rapid edits to one field collapse into a single step; it stays out of the way while you type in a text field so native text undo still works.
 - Captions: import an SRT or WebVTT file and burn the cues in bottom-centered over any scene, with a show/hide toggle. Cues are saved with the project.
 - Timeline seeking and sequential playback.
@@ -56,6 +57,9 @@ The design starts with calm typography and simple motion. High-quality finished 
 10. Switch a title scene through all four templates and confirm each lays out and animates correctly, the inline hint updates, and the template is saved/restored across save-and-reopen.
 11. Import an SRT and a VTT file; scrub and confirm cues appear and clear at the right times, the show/hide toggle works, cues survive save-and-reopen, and they burn into a frame-accurate export.
 12. Import footage, edit scenes, then reload the page: confirm the project and footage return without relinking. Use "Forget saved session" and reload to confirm it resets to the default project. In a browser with IndexedDB disabled, confirm the app still runs and the storage note says saving is unavailable.
+13. Add caption cues in-app, edit their times and text, delete one, and confirm the burn-in updates live and survives save-and-reopen.
+14. Try the Quote, Two-column and Lower-third templates and confirm each lays out and animates.
+15. Add a plot scene; set f(x) to `exp(-x*x)` and a new x range and confirm the curve, grid and axes render and the curve animates in; enter an invalid function and confirm the prompt; export and confirm the plot appears.
 
 ## Architecture
 
@@ -65,7 +69,7 @@ The design starts with calm typography and simple motion. High-quality finished 
 - `store.js` — the single shared mutable state object, the asset map, and the inspector field list. Centralizing state here is what lets the modules read and write the same scene list and playhead.
 - `timeline.js` — the scene model (`makeScene`) and timeline arithmetic (`totalDuration`, `sceneAt`, `startOf`).
 - `playback.js` — the transport `stop()` and the Web Audio graph (`enableAudio`).
-- `render.js` — typography, easing, text wrapping, the title-card templates, the canvas `draw()` shared by preview and export, the frame-exact `seekVideoTo`, and the offline audio mixdown `buildTimelineAudio`.
+- `render.js` — typography, easing, text wrapping, the title-card templates, animated plot scenes, the canvas `draw()` shared by preview and export, the frame-exact `seekVideoTo`, and the offline audio mixdown `buildTimelineAudio`.
 - `ui.js` — scene-list / inspector rendering (`refresh`, `selectScene`) and the export UI lock.
 - `history.js` — undo/redo stacks over scene snapshots, with edit coalescing.
 - `captions.js` — a pure SRT/WebVTT parser (`parseCaptions`).

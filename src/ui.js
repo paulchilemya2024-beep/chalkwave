@@ -37,14 +37,14 @@ export function refresh() {
   store.scenes.forEach((item, index) => {
     const button = document.createElement("button");
     button.className = "scene" + (store.selected === index ? " selected" : "");
-    button.textContent = item.title.replaceAll("\n", " ") || (item.type === "video" ? "Video" : "Title card");
+    button.textContent = item.title.replaceAll("\n", " ") || (item.type === "video" ? "Video" : item.type === "plot" ? "Plot" : "Title card");
     const meta = document.createElement("small");
     meta.textContent = item.duration.toFixed(1) + "s · " + item.type + (item.type === "video" && !assets.has(item.assetId) ? " · relink footage" : "");
     button.append(meta);
     button.onclick = () => selectScene(index);
     $("scenes").append(button);
     const segment = document.createElement("button");
-    segment.textContent = item.title || "Video";
+    segment.textContent = item.title || (item.type === "video" ? "Video" : item.type === "plot" ? "Plot" : "Title");
     segment.className = store.selected === index ? "selected" : "";
     segment.style.flex = item.duration + " 0 110px";
     segment.draggable = true;              // reorder handled by delegation in main.js
@@ -60,9 +60,10 @@ export function refresh() {
   $("duration").max = scene.type === "video" && assets.has(scene.assetId)
     ? Math.max(0.05, assets.get(scene.assetId).duration - scene.trim) : 3600;
   $("video-controls").hidden = scene.type !== "video";
-  $("template-field").hidden = scene.type === "video";
-  $("template-hint").hidden = scene.type === "video";
-  $("template-hint").textContent = scene.type === "video" ? "" : (TEMPLATE_HINTS[scene.template] || TEMPLATE_HINTS.statement);
+  $("plot-controls").hidden = scene.type !== "plot";
+  $("template-field").hidden = scene.type !== "title";
+  $("template-hint").hidden = scene.type !== "title";
+  $("template-hint").textContent = scene.type !== "title" ? "" : (TEMPLATE_HINTS[scene.template] || TEMPLATE_HINTS.statement);
   $("media-info").textContent = scene.type === "video"
     ? (assets.has(scene.assetId) ? "Source: " + assets.get(scene.assetId).name : "Import the original file with the same name to relink this scene.") : "";
   $("delete").disabled = store.scenes.length === 1;

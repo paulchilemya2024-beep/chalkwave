@@ -167,10 +167,95 @@ export function draw() {
   ctx.fillStyle = scene.background;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (scene.type === "video") drawVideoScene(scene, local);
+  else if (scene.type === "plot") drawPlotScene(scene, local);
   else drawTitleCard(scene, local);
   drawCaptions();
   $("scrub").value = store.position;
   $("time").value = format(store.position) + " / " + format(totalDuration());
+}
+
+// Compile a user function expression into f(x). Math names are in scope via
+// destructuring (no `with`), so it is strict-safe. Returns null on a bad
+// expression. This runs only the user's own locally typed formula.
+function compileExpr(expr) {
+  try {
+    // eslint-disable-next-line no-new-func
+    const fn = new Function("x",
+      "const {sin,cos,tan,asin,acos,atan,atan2,sinh,cosh,tanh,exp,log,log2,log10,sqrt,cbrt,abs,sign,pow,hypot,floor,ceil,round,min,max,PI,E}=Math; return (" + String(expr) + ");");
+    const probe = fn(1);
+    if (typeof probe !== "number") return null;
+    return fn;
+  } catch { return null; }
+}
+
+// An animated y = f(x) plot with grid and axes — for calculus/probability.
+function drawPlotScene(scene, local) {
+  if (!video.paused) video.pause();
+  const outFade = sceneOutFade(scene, local);
+  const fg = scene.foreground, accent = scene.accent;
+  const x0 = 150, x1 = 1770, yTop = 250, yBot = 965; // plot rectangle
+  const xmin = Number.isFinite(scene.xmin) ? scene.xmin : -6.5;
+  const xmax = Number.isFinite(scene.xmax) ? scene.xmax : 6.5;
+  const span = xmax - xmin || 1;
+  const fn = compileExpr(scene.expr);
+
+  // Sample the curve and find its vertical range.
+  const N = 500;
+  const xs = new Array(N + 1), ys = new Array(N + 1);
+  let ymin = Infinity, ymax = -Infinity;
+  if (fn) {
+    for (let i = 0; i <= N; i++) {
+      const x = xmin + span * i / N;
+      let y; try { y = fn(x); } catch { y = NaN; }
+      if (typeof y !== "number" || !Number.isFinite(y)) y = NaN;
+      xs[i] = x; ys[i] = y;
+      if (Number.isFinite(y)) { if (y < ymin) ymin = y; if (y > ymax) ymax = y; }
+    }
+  }
+  if (!Number.isFinite(ymin) || !Number.isFinite(ymax) || ymin === ymax) { ymin = -1; ymax = 1; }
+  const yPad = (ymax - ymin) * 0.12; ymin -= yPad; ymax += yPad;
+  const sx = (v) => x0 + (v - xmin) / span * (x1 - x0);
+  const sy = (v) => yBot - (v - ymin) / (ymax - ymin) * (yBot - yTop);
+
+  // Grid lines on integer coordinates.
+  ctx.save();
+  ctx.strokeStyle = fg; ctx.globalAlpha = 0.12; ctx.lineWidth = 1;
+  for (let gx = Math.ceil(xmin); gx <= Math.floor(xmax); gx++) { ctx.beginPath(); ctx.moveTo(sx(gx), yTop); ctx.lineTo(sx(gx), yBot); ctx.stroke(); }
+  for (let gy = Math.ceil(ymin); gy <= Math.floor(ymax); gy++) { ctx.beginPath(); ctx.moveTo(x0, sy(gy)); ctx.lineTo(x1, sy(gy)); ctx.stroke(); }
+  ctx.restore();
+
+  // Axes where zero is in range.
+  ctx.save();
+  ctx.strokeStyle = fg; ctx.globalAlpha = 0.4; ctx.lineWidth = 2;
+  if (xmin <= 0 && xmax >= 0) { ctx.beginPath(); ctx.moveTo(sx(0), yTop); ctx.lineTo(sx(0), yBot); ctx.stroke(); }
+  if (ymin <= 0 && ymax >= 0) { ctx.beginPath(); ctx.moveTo(x0, sy(0)); ctx.lineTo(x1, sy(0)); ctx.stroke(); }
+  ctx.restore();
+
+  // The curve, drawn progressively over the first ~0.9s. Gaps (NaN / jumps
+  // across an asymptote) lift the pen so no spurious vertical line appears.
+  if (fn) {
+    const drawTo = Math.floor(N * easeOutCubic(clamp01(local / 0.9)));
+    ctx.save();
+    ctx.strokeStyle = accent; ctx.lineWidth = 5; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.globalAlpha = outFade;
+    ctx.beginPath();
+    let pen = false;
+    for (let i = 0; i <= drawTo; i++) {
+      const y = ys[i];
+      if (!Number.isFinite(y) || y < ymin - (ymax - ymin) || y > ymax + (ymax - ymin)) { pen = false; continue; }
+      const px = sx(xs[i]), py = sy(y);
+      if (!pen) { ctx.moveTo(px, py); pen = true; } else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    revealLines(["Enter a valid f(x), e.g. sin(x)"], { font: SUB_FONT_SPEC, x: 960, baseY: 600, lineH: 48, align: "center", color: accent, outFade, local });
+  }
+
+  // Heading (top-left) and caption (bottom-left).
+  const headSize = Math.round(scene.fontSize * 0.7);
+  const headFont = TITLE_WEIGHT + " " + headSize + "px " + TITLE_FONT;
+  if (scene.title) revealLines(wrap(scene.title, 1600, headFont).slice(0, 2), { font: headFont, x: x0, baseY: 180, lineH: headSize * 1.1, color: fg, outFade, local });
+  if (scene.subtitle) revealLines(wrap(scene.subtitle, 1600, SUB_FONT_SPEC).slice(0, 1), { font: SUB_FONT_SPEC, x: x0, baseY: 1035, lineH: 44, color: fg, delay: 0.2, outFade, local });
 }
 
 // Burn in the caption active at the current time, bottom-centered over a

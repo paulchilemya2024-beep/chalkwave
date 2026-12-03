@@ -29,10 +29,12 @@ for (const key of controls) {
     const scene = store.scenes[store.selected];
     const property = key === "font-size" ? "fontSize" : key;
     let value = $(key).value;
-    if (["duration", "trim", "font-size"].includes(key)) {
+    if (["duration", "trim", "font-size", "xmin", "xmax"].includes(key)) {
       value = Number(value);
       if (!Number.isFinite(value)) return;
-      value = Math.max(key === "trim" ? 0 : key === "duration" ? 0.05 : 36, value);
+      if (key === "trim") value = Math.max(0, value);
+      else if (key === "duration") value = Math.max(0.05, value);
+      else if (key === "font-size") value = Math.max(36, value);
     }
     commit(key); // coalesces a run of edits to the same field into one undo step
     scene[property] = value;
@@ -50,6 +52,12 @@ for (const key of controls) {
 $("add-title").onclick = () => {
   commit();
   store.scenes.push(makeScene({ title: "Your next idea", subtitle: "Add a clear explanation." }));
+  selectScene(store.scenes.length - 1);
+};
+$("add-plot").onclick = () => {
+  commit();
+  store.scenes.push(makeScene({ type: "plot", title: "y = sin(x)", subtitle: "", expr: "sin(x)", xmin: -6.5, xmax: 6.5,
+    background: "#0f1216", foreground: "#eef1f5", accent: "#8fd6ff" }));
   selectScene(store.scenes.length - 1);
 };
 $("duplicate").onclick = () => {
@@ -261,12 +269,15 @@ $("project-file").onchange = async (event) => {
     const data = JSON.parse(await file.text());
     if (data.version !== 1 || !Array.isArray(data.scenes) || !data.scenes.length || data.scenes.length > 200) throw new Error("Invalid project file.");
     const next = data.scenes.map(s => {
-      if (!["video", "title"].includes(s.type) || !Number.isFinite(s.duration) || s.duration < 0.05 || s.duration > 3600) throw new Error("Invalid scene duration or type.");
+      if (!["video", "title", "plot"].includes(s.type) || !Number.isFinite(s.duration) || s.duration < 0.05 || s.duration > 3600) throw new Error("Invalid scene duration or type.");
       if (![s.background, s.foreground, s.accent].every(c => /^#[0-9a-f]{6}$/i.test(c))) throw new Error("Invalid scene color.");
       if (!Number.isFinite(s.fontSize) || s.fontSize < 36 || s.fontSize > 128 || !Number.isFinite(s.trim) || s.trim < 0) throw new Error("Invalid scene settings.");
       return makeScene({ ...s, title: String(s.title).slice(0, 500), subtitle: String(s.subtitle).slice(0, 500),
         fit: s.fit === "cover" ? "cover" : "contain",
-        template: TEMPLATES.includes(s.template) ? s.template : "statement" });
+        template: TEMPLATES.includes(s.template) ? s.template : "statement",
+        expr: typeof s.expr === "string" ? s.expr.slice(0, 200) : "sin(x)",
+        xmin: Number.isFinite(s.xmin) ? s.xmin : -6.5,
+        xmax: Number.isFinite(s.xmax) ? s.xmax : 6.5 });
     });
     const captions = Array.isArray(data.captions)
       ? data.captions
