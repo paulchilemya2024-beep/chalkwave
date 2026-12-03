@@ -1,0 +1,165 @@
+// Entry point: set up the starting project, wire every control, run the preview
+// loop. Importing ./exporter.js for its side effects attaches the export buttons.
+import { store, assets, controls } from "./store.js";
+import { $, video, status, download } from "./dom.js";
+import { makeScene, totalDuration, startOf, sceneAt } from "./timeline.js";
+import { draw } from "./render.js";
+import { stop, enableAudio } from "./playback.js";
+import { selectScene, refresh } from "./ui.js";
+import "./exporter.js";
+
+// --- Starting project -------------------------------------------------------
+store.scenes = [
+  makeScene({ title: "An idea worth\nunderstanding.", subtitle: "Mathematics with Paul", duration: 5 }),
+  makeScene({ title: "Start with a question.", subtitle: "Build the explanation, one step at a time.", duration: 5, background: "#173835" }),
+];
+
+// --- Inspector fields -------------------------------------------------------
+for (const key of controls) {
+  $(key).addEventListener("input", () => {
+    if (store.exporting) return;
+    stop();
+    const scene = store.scenes[store.selected];
+    const property = key === "font-size" ? "fontSize" : key;
+    let value = $(key).value;
+    if (["duration", "trim", "font-size"].includes(key)) {
+      value = Number(value);
+      if (!Number.isFinite(value)) return;
+      value = Math.max(key === "trim" ? 0 : key === "duration" ? 0.05 : 36, value);
+    }
+    scene[property] = value;
+    if (scene.type === "video" && assets.has(scene.assetId)) {
+      const max = assets.get(scene.assetId).duration;
+      scene.trim = Math.min(scene.trim, Math.max(0, max - 0.05));
+      scene.duration = Math.min(scene.duration, max - scene.trim);
+    }
+    store.position = startOf(store.selected);
+    refresh();
+  });
+}
+
+// --- Scene add / duplicate / delete / reorder -------------------------------
+$("add-title").onclick = () => {
+  store.scenes.push(makeScene({ title: "Your next idea", subtitle: "Add a clear explanation." }));
+  selectScene(store.scenes.length - 1);
+};
+$("duplicate").onclick = () => {
+  store.scenes.splice(store.selected + 1, 0, { ...store.scenes[store.selected], id: crypto.randomUUID() });
+  selectScene(store.selected + 1);
+};
+$("delete").onclick = () => {
+  if (store.scenes.length < 2) return;
+  store.scenes.splice(store.selected, 1);
+  selectScene(Math.min(store.selected, store.scenes.length - 1));
+};
+for (const [id, offset] of [["earlier", -1], ["later", 1]]) {
+  $(id).onclick = () => {
+    const destination = store.selected + offset;
+    if (destination < 0 || destination >= store.scenes.length) return;
+    [store.scenes[store.selected], store.scenes[destination]] = [store.scenes[destination], store.scenes[store.selected]];
+    selectScene(destination);
+  };
+}
+
+// --- Media import -----------------------------------------------------------
+function readMetadata(file) {
+  return new Promise((resolve, reject) => {
+    const probe = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    probe.preload = "metadata";
+    const timeout = setTimeout(() => { URL.revokeObjectURL(url); reject(new Error("Could not read this video.")); }, 15000);
+    probe.onloadedmetadata = () => {
+      clearTimeout(timeout);
+      if (!Number.isFinite(probe.duration) || probe.duration <= 0) {
+        URL.revokeObjectURL(url);
+        reject(new Error("Video needs a finite, readable duration."));
+      } else resolve({ name: file.name, url, duration: probe.duration });
+    };
+    probe.onerror = () => { clearTimeout(timeout); URL.revokeObjectURL(url); reject(new Error("Unsupported or damaged video: " + file.name)); };
+    probe.src = url;
+  });
+}
+$("media").onchange = async (event) => {
+  for (const file of event.target.files) {
+    try {
+      const asset = await readMetadata(file);
+      const missing = store.scenes.filter(s => s.type === "video" && s.assetName === file.name && !assets.has(s.assetId));
+      if (missing.length) {
+        missing.forEach(s => assets.set(s.assetId, asset));
+      } else {
+        const id = crypto.randomUUID();
+        assets.set(id, asset);
+        store.scenes.push(makeScene({ type: "video", title: "", subtitle: "", assetId: id, assetName: file.name,
+          duration: asset.duration, foreground: "#ffffff", background: "#101217" }));
+      }
+      status("Imported " + file.name);
+    } catch (error) { status(error.message); }
+  }
+  event.target.value = "";
+  selectScene(store.scenes.length - 1);
+};
+
+// --- Transport --------------------------------------------------------------
+$("play").onclick = async () => {
+  if (store.playing) return stop();
+  await enableAudio();
+  if (store.position >= totalDuration()) store.position = 0;
+  store.playing = true; store.lastFrame = 0; $("play").textContent = "Pause";
+};
+$("scrub").oninput = () => { if (store.exporting) return; stop(); store.position = Number($("scrub").value); draw(); };
+
+// --- Project save / open ----------------------------------------------------
+$("save").onclick = () => {
+  download(new Blob([JSON.stringify({ version: 1, scenes: store.scenes }, null, 2)], { type: "application/json" }), "chalkwave-project.json");
+  status("Saved project settings. Keep your original video files to relink them when reopening.");
+};
+$("open").onclick = () => $("project-file").click();
+$("project-file").onchange = async (event) => {
+  try {
+    const file = event.target.files[0]; if (!file) return;
+    const data = JSON.parse(await file.text());
+    if (data.version !== 1 || !Array.isArray(data.scenes) || !data.scenes.length || data.scenes.length > 200) throw new Error("Invalid project file.");
+    const next = data.scenes.map(s => {
+      if (!["video", "title"].includes(s.type) || !Number.isFinite(s.duration) || s.duration < 0.05 || s.duration > 3600) throw new Error("Invalid scene duration or type.");
+      if (![s.background, s.foreground, s.accent].every(c => /^#[0-9a-f]{6}$/i.test(c))) throw new Error("Invalid scene color.");
+      if (!Number.isFinite(s.fontSize) || s.fontSize < 36 || s.fontSize > 128 || !Number.isFinite(s.trim) || s.trim < 0) throw new Error("Invalid scene settings.");
+      return makeScene({ ...s, title: String(s.title).slice(0, 500), subtitle: String(s.subtitle).slice(0, 500), fit: s.fit === "cover" ? "cover" : "contain" });
+    });
+    store.scenes = next; selectScene(0);
+    status("Project opened. Import original videos with matching filenames to relink missing footage.");
+  } catch (error) { status("Could not open project: " + error.message); }
+  event.target.value = "";
+};
+
+// --- Source <video> element events ------------------------------------------
+video.addEventListener("loadeddata", () => {
+  if (store.pendingSeek !== null) { video.currentTime = store.pendingSeek; store.pendingSeek = null; }
+});
+video.addEventListener("error", () => {
+  stop();
+  status("The video could not be decoded. Import an H.264 MP4 or a browser-supported WebM.");
+  if (store.recorder?.state === "recording") store.recorder.stop();
+});
+
+// --- Preview loop -----------------------------------------------------------
+function frame(timestamp) {
+  if (store.playing) {
+    const dt = store.lastFrame ? Math.min(0.1, (timestamp - store.lastFrame) / 1000) : 0;
+    // Wait for local video to load or seek, preserving its first frames.
+    const active = sceneAt(store.position).scene;
+    const canAdvance = active.type !== "video" || (store.loadedAsset === active.assetId && video.readyState >= 2 && !video.seeking);
+    if (canAdvance) store.position += dt;
+    if (store.position >= totalDuration()) {
+      store.position = totalDuration();
+      stop();
+      if (store.recorder?.state === "recording") store.recorder.stop();
+    }
+  }
+  store.lastFrame = timestamp;
+  draw();
+  requestAnimationFrame(frame);
+}
+
+// --- Boot -------------------------------------------------------------------
+refresh();
+requestAnimationFrame(frame);

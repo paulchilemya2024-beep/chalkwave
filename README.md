@@ -4,11 +4,13 @@ A small, browser-based editor for mathematics and educational YouTube videos —
 
 ## Run
 
-Unzip the folder and open index.html in current desktop Chrome or Edge. No package installation is required. Fonts use Google Fonts when online, with system fallbacks.
+The app is built from native ES modules, which browsers will not load over `file://`, so serve it over HTTP from this folder:
 
-If your browser restricts local files, run:
-python -m http.server 8000
-from this folder, then open http://localhost:8000.
+    python -m http.server 8000    # or: npm start
+
+then open http://localhost:8000 in current desktop Chrome or Edge. No package installation or build step is required (the `package.json` only marks the sources as modules and provides the `start`/`check` scripts). Fonts use Google Fonts when online, with system fallbacks.
+
+Syntax-check every module with `npm run check`.
 
 ## What is implemented
 
@@ -48,6 +50,17 @@ The design starts with calm typography and simple motion. High-quality finished 
 
 ## Architecture
 
-index.html defines the interface, style.css provides responsive layout, and app.js holds the scene model, canvas renderer, local media references, and export pipeline. There is no server, database, paid API, or build step.
+`index.html` defines the interface and `style.css` the responsive layout. The JavaScript is split into small ES modules under `src/`, loaded via `src/main.js`:
+
+- `dom.js` — element references and `status` / `format` / `download` helpers.
+- `store.js` — the single shared mutable state object, the asset map, and the inspector field list. Centralizing state here is what lets the modules read and write the same scene list and playhead.
+- `timeline.js` — the scene model (`makeScene`) and timeline arithmetic (`totalDuration`, `sceneAt`, `startOf`).
+- `playback.js` — the transport `stop()` and the Web Audio graph (`enableAudio`).
+- `render.js` — typography, easing, text wrapping, the canvas `draw()` shared by preview and export, the frame-exact `seekVideoTo`, and the offline audio mixdown `buildTimelineAudio`.
+- `ui.js` — scene-list / inspector rendering (`refresh`, `selectScene`) and the export UI lock.
+- `exporter.js` — the real-time and frame-accurate export pipelines.
+- `main.js` — the starting project, all event wiring, and the preview loop.
+
+The dependency graph is strictly layered (dom/store → timeline → playback → render → ui → exporter → main), so there are no import cycles. There is no server, database, paid API, or bundler.
 
 Use CLAUDE_PROMPT.txt to extend this project.
