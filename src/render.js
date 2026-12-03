@@ -168,8 +168,35 @@ export function draw() {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (scene.type === "video") drawVideoScene(scene, local);
   else drawTitleCard(scene, local);
+  drawCaptions();
   $("scrub").value = store.position;
   $("time").value = format(store.position) + " / " + format(totalDuration());
+}
+
+// Burn in the caption active at the current time, bottom-centered over a
+// translucent backing so it stays legible over any template or footage.
+function drawCaptions() {
+  if (!store.captionsOn || store.captions.length === 0) return;
+  const t = store.position;
+  const cue = store.captions.find(c => t >= c.start && t < c.end);
+  if (!cue) return;
+  const font = "500 46px " + SUB_FONT;
+  const lineH = 56, padX = 36, padY = 16;
+  const lines = wrap(cue.text, 1500, font).slice(0, 3);
+  ctx.save();
+  ctx.font = font;
+  ctx.textAlign = "center";
+  let maxW = 0;
+  for (const line of lines) maxW = Math.max(maxW, ctx.measureText(line).width);
+  const boxW = Math.min(1640, maxW + padX * 2);
+  const boxH = lines.length * lineH + padY * 2;
+  const boxTop = 1020 - boxH;
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(960 - boxW / 2, boxTop, boxW, boxH, 14); ctx.fill(); }
+  else ctx.fillRect(960 - boxW / 2, boxTop, boxW, boxH);
+  ctx.fillStyle = "#ffffff";
+  lines.forEach((line, i) => ctx.fillText(line, 960, boxTop + padY + 40 + i * lineH));
+  ctx.restore();
 }
 
 function drawVideoScene(scene, local) {

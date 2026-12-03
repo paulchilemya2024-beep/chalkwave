@@ -20,6 +20,7 @@ Syntax-check every module with `npm run check`.
 - Edit titles, supporting text, colors, text size, and video fit.
 - Title-card templates — Statement, Chapter intro, Formula callout, and End card — each with its own layout and entrance motion. The two text fields take on a role per template (an inline hint explains which).
 - Undo/redo (buttons or Ctrl/Cmd+Z and Ctrl+Shift+Z / Ctrl+Y) over the scene list. Rapid edits to one field collapse into a single step; it stays out of the way while you type in a text field so native text undo still works.
+- Captions: import an SRT or WebVTT file and burn the cues in bottom-centered over any scene, with a show/hide toggle. Cues are saved with the project.
 - Timeline seeking and sequential playback.
 - Two export paths to WebM:
   - **Real-time (with audio):** canvas capture + MediaRecorder, including source video audio through Web Audio. Records at playback speed.
@@ -52,6 +53,7 @@ The design starts with calm typography and simple motion. High-quality finished 
 8. Exercise undo/redo: drag a slider and confirm one undo reverts the whole drag; add, reorder and delete scenes and step back and forth; confirm Ctrl/Cmd+Z does native text undo while a title field is focused, and scene undo otherwise.
 9. Drag timeline segments to reorder, including dropping before the first and past the last segment; confirm the selection follows the moved scene and that a single undo reverts the move.
 10. Switch a title scene through all four templates and confirm each lays out and animates correctly, the inline hint updates, and the template is saved/restored across save-and-reopen.
+11. Import an SRT and a VTT file; scrub and confirm cues appear and clear at the right times, the show/hide toggle works, cues survive save-and-reopen, and they burn into a frame-accurate export.
 
 ## Architecture
 
@@ -64,9 +66,10 @@ The design starts with calm typography and simple motion. High-quality finished 
 - `render.js` — typography, easing, text wrapping, the title-card templates, the canvas `draw()` shared by preview and export, the frame-exact `seekVideoTo`, and the offline audio mixdown `buildTimelineAudio`.
 - `ui.js` — scene-list / inspector rendering (`refresh`, `selectScene`) and the export UI lock.
 - `history.js` — undo/redo stacks over scene snapshots, with edit coalescing.
+- `captions.js` — a pure SRT/WebVTT parser (`parseCaptions`).
 - `exporter.js` — the real-time and frame-accurate export pipelines.
 - `main.js` — the starting project, all event wiring, and the preview loop.
 
-The dependency graph is strictly layered (dom/store → timeline → playback → render → ui → {history, exporter} → main), so there are no import cycles. There is no server, database, paid API, or bundler.
+The dependency graph is strictly layered (dom/store/captions → timeline → playback → render → ui → {history, exporter} → main), so there are no import cycles. There is no server, database, paid API, or bundler.
 
 Use CLAUDE_PROMPT.txt to extend this project.

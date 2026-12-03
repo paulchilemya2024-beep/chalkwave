@@ -18,6 +18,8 @@ export const store = {
   exportChunks: [],
   cancelRequested: false,  // frame-accurate export cancel flag
   exportErrorMsg: "",
+  captions: [],            // sorted cue list { id, start, end, text } on the global timeline
+  captionsOn: true,        // burn-in toggle
 };
 
 // assetId -> { name, url (object URL), duration }. Never reassigned, so a const

@@ -14,6 +14,11 @@
 <input id="media" type="file" accept="video/*" multiple hidden><input id="project-file" type="file" accept=".json" hidden>
 <div id="scenes"></div>
 <p class="hint">Select a scene to edit it. Imported footage stays in this browser session.</p>
+<h2 class="section">Captions</h2>
+<div class="actions"><label class="button" for="caption-file">Import SRT/VTT</label><button id="captions-clear">Clear</button></div>
+<input id="caption-file" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" hidden>
+<label class="toggle"><input type="checkbox" id="captions-toggle" checked> Show captions</label>
+<p class="hint" id="captions-info">No captions loaded.</p>
 </aside>
 <section class="workspace">
 <div class="preview"><canvas id="canvas" width="1920" height="1080" aria-label="Video preview"></canvas></div>

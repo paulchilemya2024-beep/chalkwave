@@ -7,6 +7,7 @@ import { draw, TEMPLATES } from "./render.js";
 import { stop, enableAudio } from "./playback.js";
 import { selectScene, refresh } from "./ui.js";
 import { commit, undo, redo, updateButtons } from "./history.js";
+import { parseCaptions } from "./captions.js";
 import "./exporter.js";
 
 // --- Starting project -------------------------------------------------------
@@ -162,6 +163,31 @@ $("media").onchange = async (event) => {
   selectScene(store.scenes.length - 1);
 };
 
+// --- Captions ---------------------------------------------------------------
+// Captions are a project-level track, independent of the scene list, so they sit
+// outside the scene undo history.
+function captionInfo() {
+  $("captions-info").textContent = store.captions.length
+    ? store.captions.length + " cue" + (store.captions.length === 1 ? "" : "s") + " loaded."
+    : "No captions loaded.";
+}
+$("caption-file").onchange = async (event) => {
+  const file = event.target.files[0];
+  if (file) {
+    try {
+      const cues = parseCaptions(await file.text());
+      if (!cues.length) throw new Error("No cues found. Expected an SRT or VTT file.");
+      store.captions = cues;
+      status("Imported " + cues.length + " caption cue" + (cues.length === 1 ? "" : "s") + " from " + file.name + ".");
+    } catch (error) { status("Could not import captions: " + error.message); }
+    captionInfo();
+    draw();
+  }
+  event.target.value = "";
+};
+$("captions-clear").onclick = () => { store.captions = []; captionInfo(); draw(); status("Captions cleared."); };
+$("captions-toggle").onchange = () => { store.captionsOn = $("captions-toggle").checked; draw(); };
+
 // --- Transport --------------------------------------------------------------
 $("play").onclick = async () => {
   if (store.playing) return stop();
@@ -173,7 +199,7 @@ $("scrub").oninput = () => { if (store.exporting) return; stop(); store.position
 
 // --- Project save / open ----------------------------------------------------
 $("save").onclick = () => {
-  download(new Blob([JSON.stringify({ version: 1, scenes: store.scenes }, null, 2)], { type: "application/json" }), "chalkwave-project.json");
+  download(new Blob([JSON.stringify({ version: 1, scenes: store.scenes, captions: store.captions }, null, 2)], { type: "application/json" }), "chalkwave-project.json");
   status("Saved project settings. Keep your original video files to relink them when reopening.");
 };
 $("open").onclick = () => $("project-file").click();
@@ -190,8 +216,18 @@ $("project-file").onchange = async (event) => {
         fit: s.fit === "cover" ? "cover" : "contain",
         template: TEMPLATES.includes(s.template) ? s.template : "statement" });
     });
+    const captions = Array.isArray(data.captions)
+      ? data.captions
+          .filter(c => c && Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start && typeof c.text === "string")
+          .slice(0, 2000)
+          .map(c => ({ id: crypto.randomUUID(), start: c.start, end: c.end, text: c.text.slice(0, 300) }))
+          .sort((a, b) => a.start - b.start)
+      : [];
     commit();
-    store.scenes = next; selectScene(0);
+    store.scenes = next;
+    store.captions = captions;
+    captionInfo();
+    selectScene(0);
     status("Project opened. Import original videos with matching filenames to relink missing footage.");
   } catch (error) { status("Could not open project: " + error.message); }
   event.target.value = "";
@@ -242,4 +278,5 @@ window.addEventListener("keydown", (e) => {
 // --- Boot -------------------------------------------------------------------
 refresh();
 updateButtons();
+captionInfo();
 requestAnimationFrame(frame);
