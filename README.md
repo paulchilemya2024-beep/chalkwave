@@ -18,6 +18,7 @@ Syntax-check every module with `npm run check`.
 - Import multiple browser-supported local videos.
 - Arrange, duplicate, delete, and trim scenes. Reorder by dragging timeline segments, or with the move-earlier/later buttons.
 - Edit titles, supporting text, colors, text size, and video fit.
+- Title-card templates — Statement, Chapter intro, Formula callout, and End card — each with its own layout and entrance motion. The two text fields take on a role per template (an inline hint explains which).
 - Undo/redo (buttons or Ctrl/Cmd+Z and Ctrl+Shift+Z / Ctrl+Y) over the scene list. Rapid edits to one field collapse into a single step; it stays out of the way while you type in a text field so native text undo still works.
 - Timeline seeking and sequential playback.
 - Two export paths to WebM:
@@ -50,6 +51,7 @@ The design starts with calm typography and simple motion. High-quality finished 
 7. Test invalid project JSON, unsupported video, and deleting the last scene. Cancel a frame-accurate render midway and confirm the UI recovers.
 8. Exercise undo/redo: drag a slider and confirm one undo reverts the whole drag; add, reorder and delete scenes and step back and forth; confirm Ctrl/Cmd+Z does native text undo while a title field is focused, and scene undo otherwise.
 9. Drag timeline segments to reorder, including dropping before the first and past the last segment; confirm the selection follows the moved scene and that a single undo reverts the move.
+10. Switch a title scene through all four templates and confirm each lays out and animates correctly, the inline hint updates, and the template is saved/restored across save-and-reopen.
 
 ## Architecture
 
@@ -59,7 +61,7 @@ The design starts with calm typography and simple motion. High-quality finished 
 - `store.js` — the single shared mutable state object, the asset map, and the inspector field list. Centralizing state here is what lets the modules read and write the same scene list and playhead.
 - `timeline.js` — the scene model (`makeScene`) and timeline arithmetic (`totalDuration`, `sceneAt`, `startOf`).
 - `playback.js` — the transport `stop()` and the Web Audio graph (`enableAudio`).
-- `render.js` — typography, easing, text wrapping, the canvas `draw()` shared by preview and export, the frame-exact `seekVideoTo`, and the offline audio mixdown `buildTimelineAudio`.
+- `render.js` — typography, easing, text wrapping, the title-card templates, the canvas `draw()` shared by preview and export, the frame-exact `seekVideoTo`, and the offline audio mixdown `buildTimelineAudio`.
 - `ui.js` — scene-list / inspector rendering (`refresh`, `selectScene`) and the export UI lock.
 - `history.js` — undo/redo stacks over scene snapshots, with edit coalescing.
 - `exporter.js` — the real-time and frame-accurate export pipelines.

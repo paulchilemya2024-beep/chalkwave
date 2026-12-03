@@ -3,7 +3,7 @@
 import { store, assets, controls } from "./store.js";
 import { $, video, status, download } from "./dom.js";
 import { makeScene, totalDuration, startOf, sceneAt } from "./timeline.js";
-import { draw } from "./render.js";
+import { draw, TEMPLATES } from "./render.js";
 import { stop, enableAudio } from "./playback.js";
 import { selectScene, refresh } from "./ui.js";
 import { commit, undo, redo, updateButtons } from "./history.js";
@@ -186,7 +186,9 @@ $("project-file").onchange = async (event) => {
       if (!["video", "title"].includes(s.type) || !Number.isFinite(s.duration) || s.duration < 0.05 || s.duration > 3600) throw new Error("Invalid scene duration or type.");
       if (![s.background, s.foreground, s.accent].every(c => /^#[0-9a-f]{6}$/i.test(c))) throw new Error("Invalid scene color.");
       if (!Number.isFinite(s.fontSize) || s.fontSize < 36 || s.fontSize > 128 || !Number.isFinite(s.trim) || s.trim < 0) throw new Error("Invalid scene settings.");
-      return makeScene({ ...s, title: String(s.title).slice(0, 500), subtitle: String(s.subtitle).slice(0, 500), fit: s.fit === "cover" ? "cover" : "contain" });
+      return makeScene({ ...s, title: String(s.title).slice(0, 500), subtitle: String(s.subtitle).slice(0, 500),
+        fit: s.fit === "cover" ? "cover" : "contain",
+        template: TEMPLATES.includes(s.template) ? s.template : "statement" });
     });
     commit();
     store.scenes = next; selectScene(0);

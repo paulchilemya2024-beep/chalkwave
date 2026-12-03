@@ -116,83 +116,166 @@ export async function buildTimelineAudio(frameCount, fps) {
   return { ch0: rendered.getChannelData(0), ch1: rendered.getChannelData(1), samplesPerFrame };
 }
 
+// The title templates a scene may use. Kept here so UI, validation and the
+// renderer agree on one list.
+export const TEMPLATES = ["statement", "chapter", "formula", "endcard"];
+
+// How long the text block holds before fading out over the scene's final beat.
+function sceneOutFade(scene, local) {
+  return scene.duration > 1.2 ? easeOutCubic((scene.duration - local) / 0.45) : 1;
+}
+
+// Staggered line reveal shared by every template and the video lower third:
+// each line fades in and settles upward, delayed a little after the one before.
+function revealLines(lines, { font, x, baseY, lineH, align = "left", color, delay = 0, stagger = 0.12, rise = 46, outFade = 1, local = 0 }) {
+  ctx.save();
+  ctx.font = font;
+  ctx.textAlign = align;
+  if (color) ctx.fillStyle = color;
+  lines.forEach((line, i) => {
+    const p = easeOutExpo(clamp01((local - (delay + i * stagger)) / 0.6));
+    ctx.globalAlpha = p * outFade;
+    ctx.fillText(line, x, baseY + i * lineH + (1 - p) * rise);
+  });
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+// Faint concentric rings that breathe — a quiet backdrop motif.
+function drawRings(cx, cy, r1, r2, color) {
+  const breathe = 1 + Math.sin(store.position * 0.6) * 0.012;
+  ctx.save();
+  ctx.globalAlpha = 0.09;
+  ctx.strokeStyle = color; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(cx, cy, r1 * breathe, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, r2 * breathe, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+}
+
+// Soft radial glow so flat fills feel lit rather than printed.
+function drawGlow(cx, cy, accent) {
+  const glow = ctx.createRadialGradient(cx, cy, 80, cx, cy, 1100);
+  glow.addColorStop(0, accent + "22");
+  glow.addColorStop(1, "transparent");
+  ctx.save();
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, 1920, 1080);
+  ctx.restore();
+}
+
 export function draw() {
   const { scene, local } = sceneAt(store.position);
   ctx.fillStyle = scene.background;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  let missing = false;
-  if (scene.type === "video") {
-    const asset = assets.get(scene.assetId);
-    if (asset) {
-      const target = scene.trim + Math.max(0, local);
-      // In deterministic (frame-accurate) export, seekVideoTo() has already
-      // loaded and seeked the source to the exact frame, so draw() must not
-      // mutate currentTime or start playback — it only paints the ready frame.
-      if (store.deterministic) {
-        if (video.readyState >= 2) drawFrame(scene.fit);
-      } else if (store.loadedAsset !== scene.assetId) {
-        video.pause();
-        store.loadedAsset = scene.assetId;
-        store.pendingSeek = target;
-        video.src = asset.url;
-        video.load();
-      } else if (video.readyState >= 2 && !video.seeking) {
-        if (Math.abs(video.currentTime - target) > (store.playing ? 0.3 : 0.03)) {
-          video.currentTime = Math.min(target, asset.duration - 0.001);
-        }
-        if (store.playing && video.paused) video.play().catch(() => { stop(); status("Video playback failed. Try another browser or file."); });
-        drawFrame(scene.fit);
-      }
-    } else missing = true;
-    if (scene.title || scene.subtitle) {
-      const gradient = ctx.createLinearGradient(0, 500, 0, 1080);
-      gradient.addColorStop(0, "transparent"); gradient.addColorStop(1, "#000b");
-      ctx.fillStyle = gradient; ctx.fillRect(0, 0, 1920, 1080);
-    }
-  } else {
-    if (!video.paused) video.pause();
-    // Soft radial depth so flat fills feel lit, not printed.
-    const glow = ctx.createRadialGradient(1620, 150, 80, 1620, 150, 1100);
-    glow.addColorStop(0, scene.accent + "22");
-    glow.addColorStop(1, "transparent");
-    ctx.fillStyle = glow; ctx.fillRect(0, 0, 1920, 1080);
-    // Breathing concentric geometry — slow, almost subliminal motion.
-    const breathe = 1 + Math.sin(store.position * 0.6) * 0.012;
-    ctx.globalAlpha = 0.09;
-    ctx.strokeStyle = scene.foreground; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(1750, 170, 290 * breathe, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(1750, 170, 240 * breathe, 0, Math.PI * 2); ctx.stroke();
-    ctx.globalAlpha = 1;
-    // Accent bar draws itself in from the left on entrance.
-    const bar = easeOutExpo(clamp01(local / 0.55));
-    ctx.fillStyle = scene.accent;
-    ctx.fillRect(130, 170, 95 * bar, 8);
-  }
-  // Lines reveal one after another and settle upward; the whole block fades
-  // out over the scene's final beat so cuts never feel abrupt.
-  const titleFont = TITLE_WEIGHT + " " + scene.fontSize + "px " + TITLE_FONT;
-  const lines = wrap(missing ? "Relink your original footage" : scene.title, 1570, titleFont).slice(0, 5);
-  const subLines = wrap(scene.subtitle, 1570, SUB_FONT_SPEC).slice(0, 2);
-  const outFade = scene.duration > 1.2 ? easeOutCubic((scene.duration - local) / 0.45) : 1;
-  const lineH = scene.fontSize * 1.14;
-  const baseY = scene.type === "video" ? 790 - (lines.length - 1) * lineH : 380;
-  ctx.save();
-  ctx.fillStyle = scene.foreground;
-  ctx.font = titleFont;
-  lines.forEach((line, i) => {
-    const p = easeOutExpo(clamp01((local - i * 0.12) / 0.6));
-    ctx.globalAlpha = p * outFade;
-    ctx.fillText(line, 130, baseY + i * lineH + (1 - p) * 46);
-  });
-  ctx.font = SUB_FONT_SPEC;
-  const subY = Math.min(1000, baseY + lines.length * lineH + 40);
-  subLines.forEach((line, i) => {
-    const p = easeOutExpo(clamp01((local - (0.18 + lines.length * 0.12 + i * 0.1)) / 0.6));
-    ctx.globalAlpha = p * outFade;
-    ctx.fillText(line, 135, subY + i * 48 + (1 - p) * 30);
-  });
-  ctx.restore();
-  ctx.globalAlpha = 1;
+  if (scene.type === "video") drawVideoScene(scene, local);
+  else drawTitleCard(scene, local);
   $("scrub").value = store.position;
   $("time").value = format(store.position) + " / " + format(totalDuration());
+}
+
+function drawVideoScene(scene, local) {
+  const asset = assets.get(scene.assetId);
+  const titleFont = TITLE_WEIGHT + " " + scene.fontSize + "px " + TITLE_FONT;
+  const lineH = scene.fontSize * 1.14;
+  const outFade = sceneOutFade(scene, local);
+  if (!asset) {
+    // Footage not linked: a centered prompt instead of the frame.
+    revealLines(["Relink your original footage"], { font: titleFont, x: 960, baseY: 540, lineH, align: "center", color: scene.foreground, rise: 40, outFade, local });
+    return;
+  }
+  const target = scene.trim + Math.max(0, local);
+  // In deterministic (frame-accurate) export, seekVideoTo() has already loaded
+  // and seeked the source to the exact frame, so draw() must not mutate
+  // currentTime or start playback — it only paints the ready frame.
+  if (store.deterministic) {
+    if (video.readyState >= 2) drawFrame(scene.fit);
+  } else if (store.loadedAsset !== scene.assetId) {
+    video.pause();
+    store.loadedAsset = scene.assetId;
+    store.pendingSeek = target;
+    video.src = asset.url;
+    video.load();
+  } else if (video.readyState >= 2 && !video.seeking) {
+    if (Math.abs(video.currentTime - target) > (store.playing ? 0.3 : 0.03)) {
+      video.currentTime = Math.min(target, asset.duration - 0.001);
+    }
+    if (store.playing && video.paused) video.play().catch(() => { stop(); status("Video playback failed. Try another browser or file."); });
+    drawFrame(scene.fit);
+  }
+  if (!scene.title && !scene.subtitle) return;
+  // Legibility gradient, then a left-aligned lower third.
+  const gradient = ctx.createLinearGradient(0, 500, 0, 1080);
+  gradient.addColorStop(0, "transparent"); gradient.addColorStop(1, "#000b");
+  ctx.fillStyle = gradient; ctx.fillRect(0, 0, 1920, 1080);
+  const lines = wrap(scene.title, 1570, titleFont).slice(0, 5);
+  const baseY = 790 - (lines.length - 1) * lineH;
+  revealLines(lines, { font: titleFont, x: 130, baseY, lineH, color: scene.foreground, outFade, local });
+  const subLines = wrap(scene.subtitle, 1570, SUB_FONT_SPEC).slice(0, 2);
+  const subY = Math.min(1000, baseY + lines.length * lineH + 40);
+  revealLines(subLines, { font: SUB_FONT_SPEC, x: 135, baseY: subY, lineH: 48, color: scene.foreground, delay: 0.18 + lines.length * 0.12, stagger: 0.1, rise: 30, outFade, local });
+}
+
+function drawTitleCard(scene, local) {
+  if (!video.paused) video.pause();
+  const template = TEMPLATES.includes(scene.template) ? scene.template : "statement";
+  const outFade = sceneOutFade(scene, local);
+  const fg = scene.foreground, accent = scene.accent;
+  const titleFont = TITLE_WEIGHT + " " + scene.fontSize + "px " + TITLE_FONT;
+  const lineH = scene.fontSize * 1.14;
+  const title = wrap(scene.title, 1570, titleFont);
+  const bar = easeOutExpo(clamp01(local / 0.55));
+
+  if (template === "chapter") {
+    // Section intro: tracked uppercase eyebrow over a large section title.
+    drawGlow(1620, 150, accent);
+    drawRings(1750, 170, 290, 240, fg);
+    ctx.save(); ctx.fillStyle = accent; ctx.fillRect(130, 300, 95 * bar, 8); ctx.restore();
+    if (scene.subtitle) {
+      ctx.save();
+      ctx.letterSpacing = "6px";
+      revealLines([scene.subtitle.replaceAll("\n", " ").toUpperCase().slice(0, 60)],
+        { font: "500 40px " + SUB_FONT, x: 130, baseY: 392, lineH: 48, color: accent, delay: 0.05, rise: 24, outFade, local });
+      ctx.restore();
+    }
+    revealLines(title.slice(0, 4), { font: titleFont, x: 130, baseY: 500, lineH, color: fg, delay: 0.2, outFade, local });
+    return;
+  }
+
+  if (template === "formula") {
+    // Centered formula callout with an accent underline and a caption.
+    drawGlow(960, 540, accent);
+    const fFont = TITLE_WEIGHT + " " + Math.round(scene.fontSize * 1.12) + "px " + TITLE_FONT;
+    const fLineH = Math.round(scene.fontSize * 1.12) * 1.2;
+    const fLines = title.slice(0, 3);
+    const blockTop = 520 - (fLines.length * fLineH) / 2;
+    revealLines(fLines, { font: fFont, x: 960, baseY: blockTop + fLineH * 0.78, lineH: fLineH, align: "center", color: fg, stagger: 0.1, rise: 30, outFade, local });
+    const u = easeOutExpo(clamp01((local - 0.18) / 0.6));
+    const underlineY = blockTop + fLines.length * fLineH + 24;
+    ctx.save(); ctx.globalAlpha = outFade; ctx.fillStyle = accent; ctx.fillRect(960 - 110 * u, underlineY, 220 * u, 6); ctx.restore();
+    const subLines = wrap(scene.subtitle, 1400, SUB_FONT_SPEC).slice(0, 2);
+    revealLines(subLines, { font: SUB_FONT_SPEC, x: 960, baseY: underlineY + 64, lineH: 48, align: "center", color: fg, delay: 0.3, stagger: 0.1, rise: 24, outFade, local });
+    return;
+  }
+
+  if (template === "endcard") {
+    // Centered closing card over the ring motif.
+    drawGlow(960, 540, accent);
+    drawRings(960, 540, 380, 320, fg);
+    ctx.save(); ctx.fillStyle = accent; ctx.fillRect(960 - 48 * bar, 420, 96 * bar, 8); ctx.restore();
+    const lines = title.slice(0, 3);
+    const top = 540 - (lines.length * lineH) / 2;
+    revealLines(lines, { font: titleFont, x: 960, baseY: top + lineH * 0.78, lineH, align: "center", color: fg, delay: 0.15, stagger: 0.1, rise: 30, outFade, local });
+    const subLines = wrap(scene.subtitle, 1400, SUB_FONT_SPEC).slice(0, 2);
+    revealLines(subLines, { font: SUB_FONT_SPEC, x: 960, baseY: top + lines.length * lineH + 60, lineH: 48, align: "center", color: fg, delay: 0.35, stagger: 0.1, rise: 24, outFade, local });
+    return;
+  }
+
+  // statement (default): big left-aligned headline with supporting text.
+  drawGlow(1620, 150, accent);
+  drawRings(1750, 170, 290, 240, fg);
+  ctx.save(); ctx.fillStyle = accent; ctx.fillRect(130, 170, 95 * bar, 8); ctx.restore();
+  const lines = title.slice(0, 5);
+  revealLines(lines, { font: titleFont, x: 130, baseY: 380, lineH, color: fg, outFade, local });
+  const subLines = wrap(scene.subtitle, 1570, SUB_FONT_SPEC).slice(0, 2);
+  const subY = Math.min(1000, 380 + lines.length * lineH + 40);
+  revealLines(subLines, { font: SUB_FONT_SPEC, x: 135, baseY: subY, lineH: 48, color: fg, delay: 0.18 + lines.length * 0.12, stagger: 0.1, rise: 30, outFade, local });
 }

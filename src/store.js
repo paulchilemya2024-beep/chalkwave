@@ -25,4 +25,4 @@ export const store = {
 export const assets = new Map();
 
 // Inspector fields that map 1:1 onto scene properties.
-export const controls = ["title", "subtitle", "duration", "trim", "fit", "font-size", "background", "foreground", "accent"];
+export const controls = ["template", "title", "subtitle", "duration", "trim", "fit", "font-size", "background", "foreground", "accent"];

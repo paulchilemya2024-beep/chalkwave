@@ -8,6 +8,14 @@ import { stop } from "./playback.js";
 export const EXPORT_LABEL = "Export (real-time, with audio)";
 export const PRECISE_LABEL = "Export (frame-accurate · beta)";
 
+// What each title template does with the two text fields.
+const TEMPLATE_HINTS = {
+  statement: "Big statement. Title is the headline; supporting text sits beneath it.",
+  chapter: "Section intro. Supporting text is the eyebrow label (e.g. “Chapter 1”); title is the section name.",
+  formula: "Centered callout for mathematics. Title is the formula; supporting text is the caption below it.",
+  endcard: "Centered closing card. Title and supporting text are centered in the frame.",
+};
+
 export function selectScene(index) {
   if (store.exporting) return;
   stop();
@@ -48,6 +56,9 @@ export function refresh() {
   $("duration").max = scene.type === "video" && assets.has(scene.assetId)
     ? Math.max(0.05, assets.get(scene.assetId).duration - scene.trim) : 3600;
   $("video-controls").hidden = scene.type !== "video";
+  $("template-field").hidden = scene.type === "video";
+  $("template-hint").hidden = scene.type === "video";
+  $("template-hint").textContent = scene.type === "video" ? "" : (TEMPLATE_HINTS[scene.template] || TEMPLATE_HINTS.statement);
   $("media-info").textContent = scene.type === "video"
     ? (assets.has(scene.assetId) ? "Source: " + assets.get(scene.assetId).name : "Import the original file with the same name to relink this scene.") : "";
   $("delete").disabled = store.scenes.length === 1;

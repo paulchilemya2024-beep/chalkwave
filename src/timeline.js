@@ -5,7 +5,7 @@ import { store } from "./store.js";
 // id (used to key assets and, later, undo/redo) and sensible Chalkwave defaults.
 export function makeScene(values = {}) {
   return {
-    id: crypto.randomUUID(), type: "title", title: "", subtitle: "", duration: 5,
+    id: crypto.randomUUID(), type: "title", template: "statement", title: "", subtitle: "", duration: 5,
     trim: 0, fit: "contain", fontSize: 94, background: "#ecebe6",
     foreground: "#162b2a", accent: "#a45237", ...values,
   };
