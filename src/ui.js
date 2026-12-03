@@ -35,6 +35,9 @@ export function refresh() {
     segment.textContent = item.title || "Video";
     segment.className = store.selected === index ? "selected" : "";
     segment.style.flex = item.duration + " 0 110px";
+    segment.draggable = true;              // reorder handled by delegation in main.js
+    segment.dataset.index = index;
+    segment.title = "Drag to reorder";
     segment.onclick = () => selectScene(index);
     $("timeline").append(segment);
   });

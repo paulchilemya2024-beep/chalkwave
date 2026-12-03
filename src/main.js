@@ -67,6 +67,59 @@ for (const [id, offset] of [["earlier", -1], ["later", 1]]) {
   };
 }
 
+// --- Drag-to-reorder on the timeline ---------------------------------------
+// The #timeline container persists across refreshes, so listen there and read
+// the index off each segment's data attribute (set in ui.js). `insertAt` is the
+// desired position in the pre-move array; converting it to a post-removal index
+// is the only fiddly part.
+function reorder(from, insertAt) {
+  if (store.exporting || from < 0 || from >= store.scenes.length) return;
+  let to = insertAt;
+  if (to > from) to -= 1; // removing `from` shifts everything after it down one
+  to = Math.max(0, Math.min(store.scenes.length - 1, to));
+  if (to === from) return;
+  commit();
+  const [moved] = store.scenes.splice(from, 1);
+  store.scenes.splice(to, 0, moved);
+  selectScene(to);
+}
+
+let dragFrom = null;
+const timeline = $("timeline");
+timeline.addEventListener("dragstart", (e) => {
+  const seg = e.target.closest("button[data-index]");
+  if (!seg || store.exporting) return;
+  dragFrom = Number(seg.dataset.index);
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", String(dragFrom)); // needed for Firefox to start a drag
+  seg.classList.add("dragging");
+});
+timeline.addEventListener("dragover", (e) => {
+  if (dragFrom === null) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+});
+timeline.addEventListener("drop", (e) => {
+  if (dragFrom === null) return;
+  e.preventDefault();
+  const seg = e.target.closest("button[data-index]");
+  let insertAt;
+  if (!seg) {
+    insertAt = store.scenes.length; // dropped past the last segment -> append
+  } else {
+    const idx = Number(seg.dataset.index);
+    const rect = seg.getBoundingClientRect();
+    insertAt = e.clientX > rect.left + rect.width / 2 ? idx + 1 : idx; // before/after by pointer
+  }
+  const from = dragFrom;
+  dragFrom = null;
+  reorder(from, insertAt);
+});
+timeline.addEventListener("dragend", () => {
+  dragFrom = null;
+  timeline.querySelector(".dragging")?.classList.remove("dragging");
+});
+
 // --- Media import -----------------------------------------------------------
 function readMetadata(file) {
   return new Promise((resolve, reject) => {

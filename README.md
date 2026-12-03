@@ -16,7 +16,7 @@ Syntax-check every module with `npm run check`.
 
 - 1920 x 1080 canvas preview with animated title cards.
 - Import multiple browser-supported local videos.
-- Arrange, duplicate, delete, and trim scenes.
+- Arrange, duplicate, delete, and trim scenes. Reorder by dragging timeline segments, or with the move-earlier/later buttons.
 - Edit titles, supporting text, colors, text size, and video fit.
 - Undo/redo (buttons or Ctrl/Cmd+Z and Ctrl+Shift+Z / Ctrl+Y) over the scene list. Rapid edits to one field collapse into a single step; it stays out of the way while you type in a text field so native text undo still works.
 - Timeline seeking and sequential playback.
@@ -49,6 +49,7 @@ The design starts with calm typography and simple motion. High-quality finished 
 6. Save a project, reload, reopen, and relink the original footage.
 7. Test invalid project JSON, unsupported video, and deleting the last scene. Cancel a frame-accurate render midway and confirm the UI recovers.
 8. Exercise undo/redo: drag a slider and confirm one undo reverts the whole drag; add, reorder and delete scenes and step back and forth; confirm Ctrl/Cmd+Z does native text undo while a title field is focused, and scene undo otherwise.
+9. Drag timeline segments to reorder, including dropping before the first and past the last segment; confirm the selection follows the moved scene and that a single undo reverts the move.
 
 ## Architecture
 
