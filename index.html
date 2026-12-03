@@ -15,10 +15,11 @@
 <div id="scenes"></div>
 <p class="hint">Select a scene to edit it. Imported footage stays in this browser session.</p>
 <h2 class="section">Captions</h2>
-<div class="actions"><label class="button" for="caption-file">Import SRT/VTT</label><button id="captions-clear">Clear</button></div>
+<div class="actions"><label class="button" for="caption-file">Import SRT/VTT</label><button id="caption-add">Add cue</button><button id="captions-clear">Clear</button></div>
 <input id="caption-file" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" hidden>
 <label class="toggle"><input type="checkbox" id="captions-toggle" checked> Show captions</label>
 <p class="hint" id="captions-info">No captions loaded.</p>
+<div id="caption-list"></div>
 <h2 class="section">Storage</h2>
 <p class="hint" id="storage-info"></p>
 <button id="forget">Forget saved session</button>

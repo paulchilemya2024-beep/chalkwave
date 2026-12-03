@@ -183,8 +183,38 @@ $("media").onchange = async (event) => {
 // outside the scene undo history.
 function captionInfo() {
   $("captions-info").textContent = store.captions.length
-    ? store.captions.length + " cue" + (store.captions.length === 1 ? "" : "s") + " loaded."
+    ? store.captions.length + " cue" + (store.captions.length === 1 ? "" : "s") + " — edit times (seconds) and text below."
     : "No captions loaded.";
+}
+
+// Editable cue list. Text/time inputs update the cue in place and repaint
+// without re-rendering the list (so focus is never lost mid-edit); only
+// add/delete rebuild it. Caption edits live outside the scene undo history.
+function cueTimeInput(value) {
+  const i = document.createElement("input");
+  i.type = "number"; i.step = "0.1"; i.min = "0"; i.className = "cue-time";
+  i.value = Math.round(value * 100) / 100;
+  return i;
+}
+function renderCaptionList() {
+  const list = $("caption-list");
+  list.replaceChildren();
+  for (const cue of store.captions) {
+    const row = document.createElement("div");
+    row.className = "cue";
+    const start = cueTimeInput(cue.start);
+    const end = cueTimeInput(cue.end);
+    const text = document.createElement("input");
+    text.type = "text"; text.className = "cue-text"; text.value = cue.text; text.maxLength = 300;
+    start.oninput = () => { const v = Number(start.value); if (Number.isFinite(v)) { cue.start = Math.max(0, v); draw(); schedulePersist(); } };
+    end.oninput = () => { const v = Number(end.value); if (Number.isFinite(v)) { cue.end = Math.max(0, v); draw(); schedulePersist(); } };
+    text.oninput = () => { cue.text = text.value.slice(0, 300); draw(); schedulePersist(); };
+    const del = document.createElement("button");
+    del.className = "cue-del"; del.textContent = "×"; del.title = "Delete cue";
+    del.onclick = () => { store.captions = store.captions.filter((c) => c.id !== cue.id); renderCaptionList(); captionInfo(); draw(); schedulePersist(); };
+    row.append(start, end, text, del);
+    list.append(row);
+  }
 }
 $("caption-file").onchange = async (event) => {
   const file = event.target.files[0];
@@ -196,12 +226,18 @@ $("caption-file").onchange = async (event) => {
       status("Imported " + cues.length + " caption cue" + (cues.length === 1 ? "" : "s") + " from " + file.name + ".");
     } catch (error) { status("Could not import captions: " + error.message); }
     captionInfo();
+    renderCaptionList();
     draw();
     schedulePersist();
   }
   event.target.value = "";
 };
-$("captions-clear").onclick = () => { store.captions = []; captionInfo(); draw(); schedulePersist(); status("Captions cleared."); };
+$("caption-add").onclick = () => {
+  const start = Math.round(store.position * 100) / 100;
+  store.captions.push({ id: crypto.randomUUID(), start, end: start + 2, text: "New caption" });
+  captionInfo(); renderCaptionList(); draw(); schedulePersist();
+};
+$("captions-clear").onclick = () => { store.captions = []; captionInfo(); renderCaptionList(); draw(); schedulePersist(); status("Captions cleared."); };
 $("captions-toggle").onchange = () => { store.captionsOn = $("captions-toggle").checked; draw(); schedulePersist(); };
 
 // --- Transport --------------------------------------------------------------
@@ -299,7 +335,7 @@ $("forget").onclick = async () => {
   assets.clear();
   store.scenes = defaultScenes();
   store.captions = []; store.selected = 0; store.position = 0;
-  captionInfo();
+  captionInfo(); renderCaptionList();
   refresh(); // re-saves the fresh default project
   status("Saved session cleared. Starting fresh.");
 };
@@ -308,6 +344,7 @@ $("forget").onclick = async () => {
 refresh();
 updateButtons();
 captionInfo();
+renderCaptionList();
 requestAnimationFrame(frame);
 
 // Restore a saved session, then turn on autosave. Until enablePersist() runs,
@@ -338,6 +375,7 @@ requestAnimationFrame(frame);
       store.selected = Math.min(Math.max(0, project.selected | 0), store.scenes.length - 1);
       store.position = startOf(store.selected);
       captionInfo();
+      renderCaptionList();
       refresh();
       const stillMissing = store.scenes.some((s) => s.type === "video" && !assets.has(s.assetId));
       status(stillMissing
