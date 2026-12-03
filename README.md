@@ -18,6 +18,7 @@ Syntax-check every module with `npm run check`.
 - Import multiple browser-supported local videos.
 - Arrange, duplicate, delete, and trim scenes.
 - Edit titles, supporting text, colors, text size, and video fit.
+- Undo/redo (buttons or Ctrl/Cmd+Z and Ctrl+Shift+Z / Ctrl+Y) over the scene list. Rapid edits to one field collapse into a single step; it stays out of the way while you type in a text field so native text undo still works.
 - Timeline seeking and sequential playback.
 - Two export paths to WebM:
   - **Real-time (with audio):** canvas capture + MediaRecorder, including source video audio through Web Audio. Records at playback speed.
@@ -47,6 +48,7 @@ The design starts with calm typography and simple motion. High-quality finished 
 5. Run the frame-accurate export on the same sequence, then decode the file (for example `ffprobe chalkwave-export.webm`) and confirm its duration matches the timeline, its frame count is `duration x 30`, its resolution is 1920x1080, and that it carries an Opus audio track whose sound stays in sync with the footage (check a clip's start, a trim point, and a title-to-video boundary). Compare the title-card motion to the preview.
 6. Save a project, reload, reopen, and relink the original footage.
 7. Test invalid project JSON, unsupported video, and deleting the last scene. Cancel a frame-accurate render midway and confirm the UI recovers.
+8. Exercise undo/redo: drag a slider and confirm one undo reverts the whole drag; add, reorder and delete scenes and step back and forth; confirm Ctrl/Cmd+Z does native text undo while a title field is focused, and scene undo otherwise.
 
 ## Architecture
 
@@ -58,9 +60,10 @@ The design starts with calm typography and simple motion. High-quality finished 
 - `playback.js` — the transport `stop()` and the Web Audio graph (`enableAudio`).
 - `render.js` — typography, easing, text wrapping, the canvas `draw()` shared by preview and export, the frame-exact `seekVideoTo`, and the offline audio mixdown `buildTimelineAudio`.
 - `ui.js` — scene-list / inspector rendering (`refresh`, `selectScene`) and the export UI lock.
+- `history.js` — undo/redo stacks over scene snapshots, with edit coalescing.
 - `exporter.js` — the real-time and frame-accurate export pipelines.
 - `main.js` — the starting project, all event wiring, and the preview loop.
 
-The dependency graph is strictly layered (dom/store → timeline → playback → render → ui → exporter → main), so there are no import cycles. There is no server, database, paid API, or bundler.
+The dependency graph is strictly layered (dom/store → timeline → playback → render → ui → {history, exporter} → main), so there are no import cycles. There is no server, database, paid API, or bundler.
 
 Use CLAUDE_PROMPT.txt to extend this project.

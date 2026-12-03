@@ -6,6 +6,6 @@
   "description": "Chalkwave — a zero-dependency, browser-based video editor for educational math videos.",
   "scripts": {
     "start": "python -m http.server 8000",
-    "check": "node --check src/dom.js && node --check src/store.js && node --check src/timeline.js && node --check src/playback.js && node --check src/render.js && node --check src/ui.js && node --check src/exporter.js && node --check src/main.js"
+    "check": "node --check src/dom.js && node --check src/store.js && node --check src/timeline.js && node --check src/playback.js && node --check src/render.js && node --check src/ui.js && node --check src/history.js && node --check src/exporter.js && node --check src/main.js"
   }
 }

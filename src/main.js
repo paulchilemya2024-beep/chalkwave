@@ -6,6 +6,7 @@ import { makeScene, totalDuration, startOf, sceneAt } from "./timeline.js";
 import { draw } from "./render.js";
 import { stop, enableAudio } from "./playback.js";
 import { selectScene, refresh } from "./ui.js";
+import { commit, undo, redo, updateButtons } from "./history.js";
 import "./exporter.js";
 
 // --- Starting project -------------------------------------------------------
@@ -27,6 +28,7 @@ for (const key of controls) {
       if (!Number.isFinite(value)) return;
       value = Math.max(key === "trim" ? 0 : key === "duration" ? 0.05 : 36, value);
     }
+    commit(key); // coalesces a run of edits to the same field into one undo step
     scene[property] = value;
     if (scene.type === "video" && assets.has(scene.assetId)) {
       const max = assets.get(scene.assetId).duration;
@@ -40,15 +42,18 @@ for (const key of controls) {
 
 // --- Scene add / duplicate / delete / reorder -------------------------------
 $("add-title").onclick = () => {
+  commit();
   store.scenes.push(makeScene({ title: "Your next idea", subtitle: "Add a clear explanation." }));
   selectScene(store.scenes.length - 1);
 };
 $("duplicate").onclick = () => {
+  commit();
   store.scenes.splice(store.selected + 1, 0, { ...store.scenes[store.selected], id: crypto.randomUUID() });
   selectScene(store.selected + 1);
 };
 $("delete").onclick = () => {
   if (store.scenes.length < 2) return;
+  commit();
   store.scenes.splice(store.selected, 1);
   selectScene(Math.min(store.selected, store.scenes.length - 1));
 };
@@ -56,6 +61,7 @@ for (const [id, offset] of [["earlier", -1], ["later", 1]]) {
   $(id).onclick = () => {
     const destination = store.selected + offset;
     if (destination < 0 || destination >= store.scenes.length) return;
+    commit();
     [store.scenes[store.selected], store.scenes[destination]] = [store.scenes[destination], store.scenes[store.selected]];
     selectScene(destination);
   };
@@ -80,13 +86,17 @@ function readMetadata(file) {
   });
 }
 $("media").onchange = async (event) => {
+  let recorded = false; // record one undo step for the whole import batch, lazily
   for (const file of event.target.files) {
     try {
       const asset = await readMetadata(file);
       const missing = store.scenes.filter(s => s.type === "video" && s.assetName === file.name && !assets.has(s.assetId));
       if (missing.length) {
+        // Relink only touches the asset map (not the snapshotted scene list),
+        // so it isn't an undoable change.
         missing.forEach(s => assets.set(s.assetId, asset));
       } else {
+        if (!recorded) { commit(); recorded = true; }
         const id = crypto.randomUUID();
         assets.set(id, asset);
         store.scenes.push(makeScene({ type: "video", title: "", subtitle: "", assetId: id, assetName: file.name,
@@ -125,6 +135,7 @@ $("project-file").onchange = async (event) => {
       if (!Number.isFinite(s.fontSize) || s.fontSize < 36 || s.fontSize > 128 || !Number.isFinite(s.trim) || s.trim < 0) throw new Error("Invalid scene settings.");
       return makeScene({ ...s, title: String(s.title).slice(0, 500), subtitle: String(s.subtitle).slice(0, 500), fit: s.fit === "cover" ? "cover" : "contain" });
     });
+    commit();
     store.scenes = next; selectScene(0);
     status("Project opened. Import original videos with matching filenames to relink missing footage.");
   } catch (error) { status("Could not open project: " + error.message); }
@@ -160,6 +171,20 @@ function frame(timestamp) {
   requestAnimationFrame(frame);
 }
 
+// --- Undo / redo ------------------------------------------------------------
+$("undo").onclick = undo;
+$("redo").onclick = redo;
+window.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  // Leave native text undo alone while a text field is focused.
+  const el = document.activeElement;
+  if (el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type === "text"))) return;
+  const k = e.key.toLowerCase();
+  if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); redo(); }
+});
+
 // --- Boot -------------------------------------------------------------------
 refresh();
+updateButtons();
 requestAnimationFrame(frame);
