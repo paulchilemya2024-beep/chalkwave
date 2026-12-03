@@ -26,6 +26,7 @@ Syntax-check every module with `npm run check`.
   - **Real-time (with audio):** canvas capture + MediaRecorder, including source video audio through Web Audio. Records at playback speed.
   - **Frame-accurate (beta):** a deterministic renderer that steps through every frame, waits for each source-video frame to decode, and feeds the canvas through a WebCodecs `VideoFrame` → `MediaStreamTrackGenerator` track that MediaRecorder muxes. Timing never depends on wall-clock speed, so loading pauses and dropped frames cannot leak into the output. Source audio is mixed deterministically too: each clip is decoded once and placed (trimmed) at its scene's start on an offline 48 kHz stereo timeline via `OfflineAudioContext`, then written frame-synced as WebCodecs `AudioData` on a second track. If WebCodecs audio is unavailable or no clip has decodable audio, it degrades cleanly to a video-only render.
 - Save/open JSON project settings. Reimport original video files with the same names to relink footage.
+- Automatic local persistence: the project and imported footage are saved to IndexedDB and restored on the next visit, so a reload doesn't force a relink. A "Forget saved session" button clears it; if storage is full or unavailable, the session still works and says so.
 
 Files stay local to your browser. Project JSON contains settings and original filenames, not video data.
 
@@ -54,6 +55,7 @@ The design starts with calm typography and simple motion. High-quality finished 
 9. Drag timeline segments to reorder, including dropping before the first and past the last segment; confirm the selection follows the moved scene and that a single undo reverts the move.
 10. Switch a title scene through all four templates and confirm each lays out and animates correctly, the inline hint updates, and the template is saved/restored across save-and-reopen.
 11. Import an SRT and a VTT file; scrub and confirm cues appear and clear at the right times, the show/hide toggle works, cues survive save-and-reopen, and they burn into a frame-accurate export.
+12. Import footage, edit scenes, then reload the page: confirm the project and footage return without relinking. Use "Forget saved session" and reload to confirm it resets to the default project. In a browser with IndexedDB disabled, confirm the app still runs and the storage note says saving is unavailable.
 
 ## Architecture
 
@@ -67,9 +69,11 @@ The design starts with calm typography and simple motion. High-quality finished 
 - `ui.js` — scene-list / inspector rendering (`refresh`, `selectScene`) and the export UI lock.
 - `history.js` — undo/redo stacks over scene snapshots, with edit coalescing.
 - `captions.js` — a pure SRT/WebVTT parser (`parseCaptions`).
+- `db.js` — an IndexedDB wrapper (project record + asset blob store).
+- `persistence.js` — debounced autosave of the project, hooked into `refresh`.
 - `exporter.js` — the real-time and frame-accurate export pipelines.
-- `main.js` — the starting project, all event wiring, and the preview loop.
+- `main.js` — the starting project, session restore, all event wiring, and the preview loop.
 
-The dependency graph is strictly layered (dom/store/captions → timeline → playback → render → ui → {history, exporter} → main), so there are no import cycles. There is no server, database, paid API, or bundler.
+The dependency graph is strictly layered (dom/store/captions/db → timeline → playback → render → persistence → ui → {history, exporter} → main), so there are no import cycles. There is no server, paid API, or bundler (IndexedDB is the browser's own local store, not a server database).
 
 Use CLAUDE_PROMPT.txt to extend this project.

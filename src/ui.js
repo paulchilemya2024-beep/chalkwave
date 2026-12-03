@@ -4,6 +4,7 @@ import { $ } from "./dom.js";
 import { startOf, totalDuration } from "./timeline.js";
 import { draw } from "./render.js";
 import { stop } from "./playback.js";
+import { schedulePersist } from "./persistence.js";
 
 export const EXPORT_LABEL = "Export (real-time, with audio)";
 export const PRECISE_LABEL = "Export (frame-accurate · beta)";
@@ -65,6 +66,7 @@ export function refresh() {
   $("scrub").max = totalDuration();
   store.position = Math.min(store.position, totalDuration());
   draw();
+  schedulePersist();
 }
 
 // Disable the interface during an export, keeping the active control usable so

@@ -8,13 +8,18 @@ import { stop, enableAudio } from "./playback.js";
 import { selectScene, refresh } from "./ui.js";
 import { commit, undo, redo, updateButtons } from "./history.js";
 import { parseCaptions } from "./captions.js";
+import { loadProject, loadAssets, putAsset, clearAll } from "./db.js";
+import { enablePersist, schedulePersist } from "./persistence.js";
 import "./exporter.js";
 
 // --- Starting project -------------------------------------------------------
-store.scenes = [
-  makeScene({ title: "An idea worth\nunderstanding.", subtitle: "Mathematics with Paul", duration: 5 }),
-  makeScene({ title: "Start with a question.", subtitle: "Build the explanation, one step at a time.", duration: 5, background: "#173835" }),
-];
+function defaultScenes() {
+  return [
+    makeScene({ title: "An idea worth\nunderstanding.", subtitle: "Mathematics with Paul", duration: 5 }),
+    makeScene({ title: "Start with a question.", subtitle: "Build the explanation, one step at a time.", duration: 5, background: "#173835" }),
+  ];
+}
+store.scenes = defaultScenes();
 
 // --- Inspector fields -------------------------------------------------------
 for (const key of controls) {
@@ -133,10 +138,19 @@ function readMetadata(file) {
       if (!Number.isFinite(probe.duration) || probe.duration <= 0) {
         URL.revokeObjectURL(url);
         reject(new Error("Video needs a finite, readable duration."));
-      } else resolve({ name: file.name, url, duration: probe.duration });
+      } else resolve({ name: file.name, url, duration: probe.duration, blob: file });
     };
     probe.onerror = () => { clearTimeout(timeout); URL.revokeObjectURL(url); reject(new Error("Unsupported or damaged video: " + file.name)); };
     probe.src = url;
+  });
+}
+// Persist an imported blob so the footage survives a reload. Quota/other
+// failures are non-fatal: the session keeps working, we just couldn't cache it.
+function persistAsset(id, asset) {
+  putAsset(id, { name: asset.name, duration: asset.duration, blob: asset.blob }).catch((err) => {
+    status(err && err.name === "QuotaExceededError"
+      ? "Imported, but this browser's storage is full, so the footage won't be saved for next time."
+      : "Imported, but the footage couldn't be saved for offline reuse.");
   });
 }
 $("media").onchange = async (event) => {
@@ -148,13 +162,14 @@ $("media").onchange = async (event) => {
       if (missing.length) {
         // Relink only touches the asset map (not the snapshotted scene list),
         // so it isn't an undoable change.
-        missing.forEach(s => assets.set(s.assetId, asset));
+        missing.forEach(s => { assets.set(s.assetId, asset); persistAsset(s.assetId, asset); });
       } else {
         if (!recorded) { commit(); recorded = true; }
         const id = crypto.randomUUID();
         assets.set(id, asset);
         store.scenes.push(makeScene({ type: "video", title: "", subtitle: "", assetId: id, assetName: file.name,
           duration: asset.duration, foreground: "#ffffff", background: "#101217" }));
+        persistAsset(id, asset);
       }
       status("Imported " + file.name);
     } catch (error) { status(error.message); }
@@ -182,11 +197,12 @@ $("caption-file").onchange = async (event) => {
     } catch (error) { status("Could not import captions: " + error.message); }
     captionInfo();
     draw();
+    schedulePersist();
   }
   event.target.value = "";
 };
-$("captions-clear").onclick = () => { store.captions = []; captionInfo(); draw(); status("Captions cleared."); };
-$("captions-toggle").onchange = () => { store.captionsOn = $("captions-toggle").checked; draw(); };
+$("captions-clear").onclick = () => { store.captions = []; captionInfo(); draw(); schedulePersist(); status("Captions cleared."); };
+$("captions-toggle").onchange = () => { store.captionsOn = $("captions-toggle").checked; draw(); schedulePersist(); };
 
 // --- Transport --------------------------------------------------------------
 $("play").onclick = async () => {
@@ -275,8 +291,56 @@ window.addEventListener("keydown", (e) => {
   else if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); redo(); }
 });
 
+// --- Storage: forget saved session ------------------------------------------
+$("forget").onclick = async () => {
+  if (!window.confirm("Forget the saved session? This clears the footage and project data stored in this browser.")) return;
+  try { await clearAll(); } catch { /* ignore */ }
+  for (const a of assets.values()) { try { URL.revokeObjectURL(a.url); } catch { /* ignore */ } }
+  assets.clear();
+  store.scenes = defaultScenes();
+  store.captions = []; store.selected = 0; store.position = 0;
+  captionInfo();
+  refresh(); // re-saves the fresh default project
+  status("Saved session cleared. Starting fresh.");
+};
+
 // --- Boot -------------------------------------------------------------------
 refresh();
 updateButtons();
 captionInfo();
 requestAnimationFrame(frame);
+
+// Restore a saved session, then turn on autosave. Until enablePersist() runs,
+// refresh()'s schedulePersist() is a no-op, so the lines above can't overwrite
+// saved data before we've read it.
+(async function restore() {
+  let ok = false;
+  try {
+    const project = await loadProject();
+    ok = true;
+    if (project && Array.isArray(project.scenes) && project.scenes.length) {
+      const assetMap = await loadAssets();
+      for (const [id, rec] of assetMap) {
+        assets.set(id, { name: rec.name, duration: rec.duration, url: URL.createObjectURL(rec.blob), blob: rec.blob });
+      }
+      store.scenes = project.scenes.map((s) => makeScene({ ...s }));
+      store.captions = Array.isArray(project.captions)
+        ? project.captions.filter((c) => c && Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start && typeof c.text === "string")
+        : [];
+      store.captionsOn = project.captionsOn !== false;
+      $("captions-toggle").checked = store.captionsOn;
+      store.selected = Math.min(Math.max(0, project.selected | 0), store.scenes.length - 1);
+      store.position = startOf(store.selected);
+      captionInfo();
+      refresh();
+      const stillMissing = store.scenes.some((s) => s.type === "video" && !assets.has(s.assetId));
+      status(stillMissing
+        ? "Restored your last session. Some footage wasn't in storage — re-import to relink it."
+        : "Restored your last session from this browser.");
+    }
+  } catch { ok = false; }
+  $("storage-info").textContent = ok
+    ? "Your work is saved automatically in this browser."
+    : "Automatic saving is unavailable in this browser.";
+  enablePersist();
+})();
